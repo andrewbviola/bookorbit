@@ -1,0 +1,218 @@
+import type { MangaExtension, MangaExtensionPage, MangaRepositoryAdmin, MangaRepositoryInfo, MangaSource } from '@bookorbit/types';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { decryptAesGcm, encryptAesGcm, parseAesGcmKey } from '../../common/secrets/aes-gcm-secret';
+import { FileLockService } from '../../common/services/file-lock.service';
+import { ensureSafeUrl } from '../../common/utils/ssrf.utils';
+import { bookRequestConfig } from '../../config/config';
+import type { MangaRepositoryRow } from '../../db/schema';
+import type { CreateMangaRepositoryDto, MangaPageDto, UpdateMangaRepositoryDto } from './dto/manga.dto';
+import { mangaOperation } from './manga-operation';
+import { MAX_MANGA_REPOSITORIES, MangaRepositoriesRepository } from './manga-repositories.repository';
+import { SuwayomiClient, type SuwayomiTarget } from './suwayomi.client';
+
+function view(row: MangaRepositoryRow): MangaRepositoryAdmin {
+  const { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, sources } = row;
+  return { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, sources, hasAuthorization: !!row.authorizationEnc };
+}
+
+function installedSources(extensions: MangaExtension[]): MangaSource[] {
+  const byId = new Map<string, MangaSource>();
+  for (const extension of extensions) {
+    if (!extension.installed) continue;
+    for (const source of extension.sources) byId.set(source.id, { ...source, nsfw: source.nsfw || extension.nsfw });
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.lang.localeCompare(b.lang));
+}
+
+async function normalizeUrl(value: string, store: boolean, allowPrivate = false): Promise<string> {
+  if (!URL.canParse(value)) throw new BadRequestException('Enter a complete URL');
+  const url = new URL(value);
+  if (url.username || url.password || url.href.includes('?') || url.href.includes('#')) {
+    throw new BadRequestException('URLs must not include credentials, a query or a fragment');
+  }
+  if (store && url.protocol !== 'https:') throw new BadRequestException('The extension repository must use HTTPS');
+  await ensureSafeUrl(url.href, { allowPrivate, blockLinkLocal: true });
+  return store ? url.href : url.href.replace(/\/+$/, '');
+}
+
+@Injectable()
+export class MangaRepositoriesService {
+  private readonly logger = new Logger(MangaRepositoriesService.name);
+  private readonly key: Buffer | null;
+  private readonly extensionsCache = new Map<number, { expiresAt: number; items: MangaExtension[] }>();
+
+  constructor(
+    private readonly repo: MangaRepositoriesRepository,
+    private readonly client: SuwayomiClient,
+    private readonly locks: FileLockService,
+    @Inject(bookRequestConfig.KEY) config: ConfigType<typeof bookRequestConfig>,
+  ) {
+    this.key = parseAesGcmKey(config.encryptionKey);
+  }
+
+  async list(): Promise<MangaRepositoryAdmin[]> {
+    return (await this.repo.list()).map(view);
+  }
+
+  listEnabled(): Promise<MangaRepositoryInfo[]> {
+    return this.repo.listEnabled();
+  }
+
+  async require(id: number): Promise<MangaRepositoryRow> {
+    const row = await this.repo.find(id);
+    if (!row) throw new NotFoundException('Manga repository not found');
+    return row;
+  }
+
+  async source(repositoryId: number, sourceId: string) {
+    const row = await this.require(repositoryId);
+    const source = row.sources.find((s) => s.id === sourceId);
+    if (!row.enabled || !source) throw new NotFoundException('Manga source is unavailable');
+    return { row, source, target: this.target(row) };
+  }
+
+  private encrypt(header?: string): string | null {
+    if (!header?.trim()) return null;
+    if (!this.key) throw new BadRequestException('Set BOOK_REQUEST_ENCRYPTION_KEY before saving a Suwayomi authorization header');
+    return encryptAesGcm(this.key, header.trim());
+  }
+
+  private target(row: Pick<MangaRepositoryRow, 'baseUrl' | 'authorizationEnc' | 'allowPrivateAddress'>): SuwayomiTarget {
+    let authorization: string | null = null;
+    if (row.authorizationEnc) {
+      try {
+        if (this.key) authorization = decryptAesGcm(this.key, row.authorizationEnc);
+      } catch {
+        authorization = null;
+      }
+      if (!authorization) throw new ServiceUnavailableException('The saved Suwayomi credentials cannot be opened');
+    }
+    return { baseUrl: row.baseUrl, authorization, allowPrivateAddress: row.allowPrivateAddress };
+  }
+
+  async create(dto: CreateMangaRepositoryDto, userId: number): Promise<MangaRepositoryAdmin> {
+    return this.locks.withLock('manga:register', () =>
+      mangaOperation(
+        this.logger,
+        'manga.repository.create',
+        `userId=${userId}`,
+        async () => {
+          const baseUrl = await normalizeUrl(dto.baseUrl, false, dto.allowPrivateAddress);
+          const indexUrl = await normalizeUrl(dto.indexUrl, true);
+          if (baseUrl.length + indexUrl.length > 2400) throw new BadRequestException('Repository URLs are too long');
+          if (await this.repo.findLocation(baseUrl, indexUrl)) throw new ConflictException('This manga repository is already connected');
+          if ((await this.repo.list()).length >= MAX_MANGA_REPOSITORIES) throw new ConflictException('Manga repository limit reached');
+          const values = {
+            name: dto.name,
+            baseUrl,
+            indexUrl,
+            authorizationEnc: this.encrypt(dto.authorization),
+            enabled: dto.enabled ?? true,
+            allowPrivateAddress: dto.allowPrivateAddress ?? false,
+            createdBy: userId,
+          };
+          const target = this.target(values);
+          const extensions = await this.client.extensions(target, indexUrl);
+          const row = await this.repo.create({ ...values, sources: installedSources(extensions) });
+          if (!row) throw new ConflictException('This manga repository is already connected');
+          this.remember(row.id, extensions);
+          return view(row);
+        },
+        (result) => `repositoryId=${result.id} sources=${result.sources.length}`,
+      ),
+    );
+  }
+
+  async update(id: number, dto: UpdateMangaRepositoryDto): Promise<MangaRepositoryAdmin> {
+    return this.mutate(id, 'update', async (row) => {
+      if (Object.values(dto).every((value) => value === undefined)) throw new BadRequestException('Specify a repository setting to change');
+      const patch: Partial<MangaRepositoryRow> = { name: dto.name, enabled: dto.enabled, allowPrivateAddress: dto.allowPrivateAddress };
+      if (dto.authorization !== undefined) patch.authorizationEnc = this.encrypt(dto.authorization);
+      if (dto.authorization !== undefined || dto.allowPrivateAddress !== undefined || (dto.enabled && !row.enabled)) {
+        const target = this.target({
+          ...row,
+          authorizationEnc: patch.authorizationEnc === undefined ? row.authorizationEnc : patch.authorizationEnc,
+          allowPrivateAddress: dto.allowPrivateAddress ?? row.allowPrivateAddress,
+        });
+        const extensions = await this.client.extensions(target, row.indexUrl);
+        patch.sources = installedSources(extensions);
+        this.remember(id, extensions);
+      }
+      return patch;
+    });
+  }
+
+  async extensions(id: number, query: MangaPageDto): Promise<MangaExtensionPage> {
+    const row = await this.require(id);
+    const cached = this.extensionsCache.get(id);
+    let items = cached && cached.expiresAt > Date.now() ? cached.items : undefined;
+    if (!items) {
+      items = await this.client.extensions(this.target(row), row.indexUrl);
+      this.remember(id, items);
+    }
+    const q = query.q?.toLowerCase();
+    const filtered = q
+      ? items.filter((extension) => [extension.name, extension.lang, extension.pkgName].some((v) => v.toLowerCase().includes(q)))
+      : items;
+    const offset = (query.page - 1) * query.limit;
+    return { items: filtered.slice(offset, offset + query.limit), total: filtered.length };
+  }
+
+  refresh(id: number, pkgName?: string): Promise<MangaRepositoryAdmin> {
+    return this.mutate(id, pkgName ? 'install' : 'refresh', async (row) => {
+      const target = this.target(row);
+      let items = await this.client.extensions(target, row.indexUrl);
+      if (pkgName) {
+        const extension = items.find((item) => item.pkgName === pkgName);
+        if (!extension) throw new NotFoundException('This extension is not part of the repository');
+        if (!extension.installed) {
+          await this.client.install(target, pkgName);
+          items = await this.client.extensions(target, row.indexUrl);
+          if (!items.some((item) => item.pkgName === pkgName && item.installed))
+            throw new ServiceUnavailableException('Suwayomi has not installed this extension yet. Refresh the repository to check again.');
+        }
+      }
+      this.remember(id, items);
+      return { sources: installedSources(items) };
+    });
+  }
+
+  async remove(id: number): Promise<void> {
+    await this.locks.withLock(`manga:repository:${id}`, () =>
+      mangaOperation(
+        this.logger,
+        'manga.repository.delete',
+        `repositoryId=${id}`,
+        async () => {
+          if (!(await this.repo.remove(id))) throw new NotFoundException('Manga repository not found');
+          this.extensionsCache.delete(id);
+        },
+        () => 'disconnected=true',
+      ),
+    );
+  }
+
+  private async mutate(id: number, event: string, change: (row: MangaRepositoryRow) => Promise<Partial<MangaRepositoryRow>>) {
+    return this.locks.withLock(`manga:repository:${id}`, () =>
+      mangaOperation(
+        this.logger,
+        `manga.repository.${event}`,
+        `repositoryId=${id}`,
+        async () => {
+          const row = await this.require(id);
+          const patch = await change(row);
+          const saved = await this.repo.update(id, patch);
+          if (!saved) throw new NotFoundException('Manga repository not found');
+          return view(saved);
+        },
+        (result) => `sources=${result.sources.length} enabled=${result.enabled}`,
+      ),
+    );
+  }
+
+  private remember(id: number, items: MangaExtension[]): void {
+    if (this.extensionsCache.size >= 4) this.extensionsCache.delete(this.extensionsCache.keys().next().value!);
+    this.extensionsCache.set(id, { expiresAt: Date.now() + 60_000, items });
+  }
+}

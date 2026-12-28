@@ -37,7 +37,7 @@ describe('CbzController', () => {
 
     await controller.getPage(12, 3, user, reply as any);
 
-    expect(cbzService.streamPage).toHaveBeenCalledWith(12, 3, user, undefined);
+    expect(cbzService.streamPage).toHaveBeenCalledWith(12, 3, user, undefined, undefined);
     expect(reply.header).toHaveBeenCalledWith('Cache-Control', 'private, no-cache');
     expect(reply.header).toHaveBeenCalledWith('ETag', '"page-tag"');
     expect(reply.type).toHaveBeenCalledWith('image/png');
@@ -58,7 +58,7 @@ describe('CbzController', () => {
 
     await controller.getPage(12, 3, user, reply as any, '"page-tag"');
 
-    expect(cbzService.streamPage).toHaveBeenCalledWith(12, 3, user, '"page-tag"');
+    expect(cbzService.streamPage).toHaveBeenCalledWith(12, 3, user, '"page-tag"', undefined);
     expect(reply.header).toHaveBeenCalledWith('Cache-Control', 'private, no-cache');
     expect(reply.header).toHaveBeenCalledWith('ETag', '"page-tag"');
     expect(reply.status).toHaveBeenCalledWith(304);

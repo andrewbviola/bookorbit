@@ -1,4 +1,4 @@
-import { Controller, Get, Headers, Param, ParseIntPipe, Res } from '@nestjs/common';
+import { Controller, Get, Headers, Param, ParseIntPipe, Query, Res } from '@nestjs/common';
 import type { ComicPageCountResponse } from '@bookorbit/types';
 import type { FastifyReply } from 'fastify';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
@@ -13,7 +13,13 @@ export class CbzController {
   constructor(private readonly cbzService: CbzService) {}
 
   @Get('files/:fileId/pages')
-  async getPageCount(@Param('fileId', ParseIntPipe) fileId: number, @CurrentUser() user: RequestUser): Promise<ComicPageCountResponse> {
+  async getPageCount(
+    @Param('fileId', ParseIntPipe) fileId: number,
+    @CurrentUser() user: RequestUser,
+    @Query('mode') mode?: string,
+    @Query('chapterId', new ParseIntPipe({ optional: true })) chapterId?: number,
+  ): Promise<ComicPageCountResponse> {
+    if (mode === 'chapter' || chapterId !== undefined) return this.cbzService.pageInfo(fileId, user, true, chapterId);
     return { pageCount: await this.cbzService.getPageCount(fileId, user) };
   }
 
@@ -24,8 +30,9 @@ export class CbzController {
     @CurrentUser() user: RequestUser,
     @Res() reply: FastifyReply,
     @Headers('if-none-match') ifNoneMatch?: string,
+    @Query('chapterId', new ParseIntPipe({ optional: true })) chapterId?: number,
   ) {
-    const page = await this.cbzService.streamPage(fileId, pageIndex, user, ifNoneMatch);
+    const page = await this.cbzService.streamPage(fileId, pageIndex, user, ifNoneMatch, chapterId);
     reply.header('Cache-Control', PAGE_CACHE_CONTROL);
     reply.header('ETag', page.etag);
     if (page.notModified) {

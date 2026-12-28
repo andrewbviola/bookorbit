@@ -1,4 +1,7 @@
-import { Injectable, NotFoundException, OnModuleDestroy, UnprocessableEntityException } from '@nestjs/common';
+import type { ComicPageCountResponse } from '@bookorbit/types';
+import { Readable } from 'node:stream';
+import { MangaReaderService } from '../../manga/manga-reader.service';
+import { Injectable, Optional, NotFoundException, OnModuleDestroy, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
 import { mkdtemp, rm, stat } from 'fs/promises';
@@ -126,7 +129,10 @@ export class CbzService implements OnModuleDestroy {
   // Resolved actual format per fileId (magic bytes override stored extension)
   private readonly resolvedFormat = new Map<number, Stamped<ComicFormat>>();
 
-  constructor(private readonly bookService: BookService) {}
+  constructor(
+    private readonly bookService: BookService,
+    @Optional() private readonly manga?: MangaReaderService,
+  ) {}
 
   async onModuleDestroy(): Promise<void> {
     const rarDirs = [...this.rarTempDirs];
@@ -140,8 +146,7 @@ export class CbzService implements OnModuleDestroy {
     ]);
   }
 
-  private async openComic(fileId: number, user: RequestUser): Promise<OpenedComic> {
-    const file = await this.bookService.verifyFileAccess(fileId, user);
+  private async openComic(fileId: number, file: Awaited<ReturnType<BookService['verifyFileAccess']>>): Promise<OpenedComic> {
     if (!isComicFormat(file.format)) {
       throw new NotFoundException(`Unsupported comic format: ${file.format ?? ''}`);
     }
@@ -326,19 +331,31 @@ export class CbzService implements OnModuleDestroy {
   // ── Public API ────────────────────────────────────────────────────────────────
 
   async getPageCount(fileId: number, user: RequestUser): Promise<number> {
-    const comic = await this.openComic(fileId, user);
+    return (await this.pageInfo(fileId, user, false)).pageCount;
+  }
 
-    if (comic.format === 'cbz') return (await this.getCbzIndex(fileId, comic.absolutePath, comic.stamp)).length;
-    if (comic.format === 'cbr') return (await this.getRarCache(fileId, comic.absolutePath, comic.stamp)).pages.length;
-    return (await this.getSevenZPages(fileId, comic.absolutePath, comic.stamp)).pages.length;
+  async pageInfo(fileId: number, user: RequestUser, chapterMode: boolean, chapterId?: number): Promise<ComicPageCountResponse> {
+    const file = await this.bookService.verifyFileAccess(fileId, user);
+    if (file.mangaOwnerId != null) return this.manga!.info(fileId, user, chapterMode, chapterId);
+    const comic = await this.openComic(fileId, file);
+
+    if (comic.format === 'cbz') return { pageCount: (await this.getCbzIndex(fileId, comic.absolutePath, comic.stamp)).length };
+    if (comic.format === 'cbr') return { pageCount: (await this.getRarCache(fileId, comic.absolutePath, comic.stamp)).pages.length };
+    return { pageCount: (await this.getSevenZPages(fileId, comic.absolutePath, comic.stamp)).pages.length };
   }
 
   /**
    * Answers `notModified` without reading the archive when `ifNoneMatch` names this exact page of
    * this exact version of the file, so a client revalidating a page it already has costs a stat.
    */
-  async streamPage(fileId: number, pageIndex: number, user: RequestUser, ifNoneMatch?: string): Promise<ComicPageResult> {
-    const comic = await this.openComic(fileId, user);
+  async streamPage(fileId: number, pageIndex: number, user: RequestUser, ifNoneMatch?: string, chapterId?: number): Promise<ComicPageResult> {
+    const file = await this.bookService.verifyFileAccess(fileId, user);
+    if (file.mangaOwnerId != null) {
+      const { data, contentType, etag } = await this.manga!.page(fileId, pageIndex, user, chapterId);
+      if (matchesIfNoneMatch(ifNoneMatch, etag)) return { notModified: true, etag };
+      return { notModified: false, etag, stream: Readable.from(data), mimeType: contentType };
+    }
+    const comic = await this.openComic(fileId, file);
     const etag = pageEtag(fileId, comic.stamp, pageIndex);
     if (matchesIfNoneMatch(ifNoneMatch, etag)) return { notModified: true, etag };
 
