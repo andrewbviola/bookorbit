@@ -3,7 +3,7 @@ import { deleteLibraryFoldersWithHashInvalidation } from '../../db/book-file-has
 import { findSortSeriesIdsForBooks, refreshSeriesSortNames } from '../../db/book-sort-title';
 import { writeKoboTombstones } from '../../db/kobo-entitlement-tombstones';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, getTableColumns, gt, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { type AccessLevel, type ContentFilterRules, type LibraryStats } from '@bookorbit/types';
 
@@ -21,7 +21,7 @@ type Db = NodePgDatabase<typeof schema>;
 export class LibraryRepository {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  findAll() {
+  findAll(userId: number) {
     return this.db
       .select({
         ...getTableColumns(libraries),
@@ -32,6 +32,7 @@ export class LibraryRepository {
       .from(libraries)
       .leftJoin(books, and(eq(books.libraryId, libraries.id), eq(books.status, LIBRARY_BOOK_STATUS_PRESENT)))
       .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
+      .where(or(isNull(libraries.mangaOwnerId), eq(libraries.mangaOwnerId, userId)))
       .groupBy(libraries.id)
       .orderBy(libraries.displayOrder, libraries.name);
   }
@@ -43,7 +44,8 @@ export class LibraryRepository {
     return this.db
       .select({
         id: libraries.id,
-        accessLevel: schema.userLibraryAccess.accessLevel,
+        mangaOwnerId: libraries.mangaOwnerId,
+        accessLevel: sql<AccessLevel>`case when ${libraries.mangaOwnerId} is not null then 'viewer' else ${schema.userLibraryAccess.accessLevel} end`,
         name: libraries.name,
         icon: libraries.icon,
         displayOrder: libraries.displayOrder,
@@ -61,9 +63,10 @@ export class LibraryRepository {
         workCount: workCountSql,
       })
       .from(libraries)
-      .innerJoin(schema.userLibraryAccess, and(eq(schema.userLibraryAccess.libraryId, libraries.id), eq(schema.userLibraryAccess.userId, userId)))
+      .leftJoin(schema.userLibraryAccess, and(eq(schema.userLibraryAccess.libraryId, libraries.id), eq(schema.userLibraryAccess.userId, userId)))
       .leftJoin(books, bookJoinOn)
       .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
+      .where(or(eq(libraries.mangaOwnerId, userId), and(isNull(libraries.mangaOwnerId), isNotNull(schema.userLibraryAccess.userId))))
       .groupBy(libraries.id, schema.userLibraryAccess.accessLevel)
       .orderBy(libraries.displayOrder, libraries.name);
   }
@@ -82,7 +85,10 @@ export class LibraryRepository {
 
   findByIds(ids: number[]) {
     if (ids.length === 0) return Promise.resolve([]);
-    return this.db.select({ id: libraries.id }).from(libraries).where(inArray(libraries.id, ids));
+    return this.db
+      .select({ id: libraries.id })
+      .from(libraries)
+      .where(and(inArray(libraries.id, ids), isNull(libraries.mangaOwnerId)));
   }
 
   findByName(name: string, excludeId?: number) {
@@ -244,11 +250,20 @@ export class LibraryRepository {
     return this.db
       .select({ id: schema.users.id })
       .from(schema.users)
+      .innerJoin(libraries, eq(libraries.id, libraryId))
       .leftJoin(
         schema.userLibraryAccess,
         and(eq(schema.userLibraryAccess.userId, schema.users.id), eq(schema.userLibraryAccess.libraryId, libraryId)),
       )
-      .where(and(inArray(schema.users.id, userIds), or(eq(schema.users.isSuperuser, true), isNotNull(schema.userLibraryAccess.userId))));
+      .where(
+        and(
+          inArray(schema.users.id, userIds),
+          or(
+            eq(libraries.mangaOwnerId, schema.users.id),
+            and(isNull(libraries.mangaOwnerId), or(eq(schema.users.isSuperuser, true), isNotNull(schema.userLibraryAccess.userId))),
+          ),
+        ),
+      );
   }
 
   async getAddedAtRecomputeBounds(libraryId: number) {

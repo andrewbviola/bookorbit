@@ -102,7 +102,7 @@ export class LibraryService {
       }
     }
 
-    return librariesForUser.map((library) => ({
+    return librariesForUser.map((library: (typeof librariesForUser)[number]) => ({
       ...normalizeLibraryOrganizationMode(library),
       folders: (foldersByLibraryId.get(library.id) ?? []).map(({ id, path, createdAt }) => ({ id, path, createdAt })),
     }));
@@ -128,17 +128,17 @@ export class LibraryService {
   }
 
   /**
-   * Superusers list every library with no per-library level; everyone else lists their grants with
+   * Superusers list every shared library with no per-library level; everyone else lists their grants with
    * book counts that respect their content filters. An API key narrows either list to the libraries
    * it may reach, and a read-only key reports viewer wherever its owner holds more.
    */
   private async findLibrariesForUser(user: RequestUser) {
-    if (this.libraryScope.seesAllLibraries(user)) return this.libraryRepo.findAll();
+    if (this.libraryScope.seesAllLibraries(user)) return this.libraryRepo.findAll(user.id);
     const credential = apiKeyCredentialOf(user);
     if (!credential) return this.libraryRepo.findAllForUser(user.id, user.contentFilters);
     const levels = new Map((await this.libraryScope.visibleLevels(user)).map(({ id, accessLevel }) => [id, accessLevel]));
     if (credential.ownerIsSuperuser) {
-      return (await this.libraryRepo.findAll()).filter((library) => levels.has(library.id));
+      return (await this.libraryRepo.findAll(user.id)).filter((library) => levels.has(library.id));
     }
     const rows = await this.libraryRepo.findAllForUser(user.id, user.contentFilters);
     return rows.filter((library) => levels.has(library.id)).map((library) => ({ ...library, accessLevel: levels.get(library.id)! }));
@@ -703,11 +703,14 @@ function normalizeOrganizationMode(mode: string | null | undefined): Organizatio
   return DEFAULT_LIBRARY_ORGANIZATION_MODE;
 }
 
-function normalizeLibraryOrganizationMode<T extends Record<string, unknown>>(library: T): T {
-  if (!Object.prototype.hasOwnProperty.call(library, 'organizationMode')) return library;
+function normalizeLibraryOrganizationMode<T extends { mangaOwnerId?: number | null; organizationMode?: string | null }>(library: T) {
+  const { mangaOwnerId, ...rest } = library;
   return {
-    ...library,
-    organizationMode: normalizeOrganizationMode((library as { organizationMode?: string | null }).organizationMode),
+    ...rest,
+    ...(Object.prototype.hasOwnProperty.call(library, 'organizationMode')
+      ? { organizationMode: normalizeOrganizationMode(library.organizationMode) }
+      : {}),
+    ...(mangaOwnerId != null ? { personalManga: true, accessLevel: 'viewer' as const } : {}),
   };
 }
 

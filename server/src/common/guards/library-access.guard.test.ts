@@ -2,7 +2,6 @@ import { BadRequestException, ExecutionContext, ForbiddenException } from '@nest
 
 import type { RequestUser } from '../types/request-user';
 import { LibraryAccessGuard } from './library-access.guard';
-import { LibraryScopeRepository } from '../library-scope/library-scope.repository';
 import { LibraryScopeService } from '../library-scope/library-scope.service';
 import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
 import { KEY_LIBRARY_SCOPE_KEY, LIBRARY_ACCESS_KEY } from '../decorators/require-library-access.decorator';
@@ -50,16 +49,9 @@ function makeGuard(
       return key === KEY_LIBRARY_SCOPE_KEY ? overrides.keyScoped : undefined;
     }),
   };
-  const findFirst = vi.fn().mockResolvedValue(overrides.row);
-  const db = {
-    query: {
-      userLibraryAccess: {
-        findFirst,
-      },
-    },
-  };
-
-  const guard = new LibraryAccessGuard(reflector as never, new LibraryScopeService(new LibraryScopeRepository(db as never)));
+  const findFirst = vi.fn().mockResolvedValue(overrides.row?.accessLevel ?? null);
+  const repo = { findGrantedLevel: findFirst, findPersonalOwner: vi.fn().mockResolvedValue(null) };
+  const guard = new LibraryAccessGuard(reflector as never, new LibraryScopeService(repo as never));
   return { guard, findFirst };
 }
 

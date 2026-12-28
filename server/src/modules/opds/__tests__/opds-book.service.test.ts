@@ -360,6 +360,15 @@ describe('OpdsBookService', () => {
     });
   });
 
+  it('marks a download from a private manga library with its owner', async () => {
+    const { service } = makeService([
+      [{ id: 1, libraryId: 3, updatedAt: new Date('2026-01-01'), absolutePath: '/data/manga-7.cbz', format: 'cbz', title: 'A', mangaOwnerId: 5 }],
+      [],
+    ]);
+
+    await expect(service.getBookFiles(7)).resolves.toMatchObject({ id: 1, format: 'cbz', mangaOwnerId: 5 });
+  });
+
   it('serves a readable edition by default when the primary is an audiobook', async () => {
     const rows = [
       {

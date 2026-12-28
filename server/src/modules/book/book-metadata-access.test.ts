@@ -56,6 +56,7 @@ async function createContext(role: AccessLevel | null = 'viewer') {
     [3, 9],
   ]);
   const scopeRepo = {
+    findPersonalOwner: vi.fn().mockResolvedValue(null),
     findGrantedLevel: vi.fn((_userId: number, libraryId: number) => roles.get(libraryId) ?? null),
   };
   const bookRepo = {

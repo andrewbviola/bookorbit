@@ -147,6 +147,7 @@ function makeService(
     metadataExtraction?: unknown;
     jumpBucketsCache?: unknown;
     listings?: unknown;
+    mangaArchive?: unknown;
   } = {},
 ) {
   const bookRepo = {
@@ -225,6 +226,7 @@ function makeService(
     verifyAccessLevel: vi.fn().mockResolvedValue(undefined),
     findAll: vi.fn().mockResolvedValue([]),
     findAccessibleLibraryIds: vi.fn().mockResolvedValue([]),
+    findEditableLibraryIds: vi.fn().mockResolvedValue([]),
     findOne: vi.fn().mockResolvedValue({ readingThreshold: 1, markAsFinishedPercentComplete: 99 }),
   };
   const queryBuilder = {
@@ -397,6 +399,8 @@ function makeService(
     overrides.jumpBucketsCache as never,
     undefined,
     overrides.listings as never,
+    undefined,
+    overrides.mangaArchive as never,
   );
 
   return {
@@ -8138,15 +8142,52 @@ describe('BookService', () => {
       expect(bookRepo.findLibraryIdsByBookIds).not.toHaveBeenCalled();
     });
 
-    it('skips the matched-library lookup for superusers resolving a query selection for editing', async () => {
+    it('scopes superuser edit query selections to editable libraries, excluding personal manga', async () => {
       const { service, bookRepo, libraryService, queryBuilder } = makeService();
       const user = makeUser({ isSuperuser: true });
-      libraryService.findAccessibleLibraryIds.mockResolvedValue([5]);
+      libraryService.findEditableLibraryIds.mockResolvedValue([5]);
       queryBuilder.buildWhere.mockReturnValue('where-clause');
       bookRepo.findIdsByWhere.mockResolvedValue([10, 11]);
 
       await expect(service.resolveSelectionToIds({ query: {} }, user, 'editor')).resolves.toEqual([10, 11]);
+      expect(libraryService.findEditableLibraryIds).toHaveBeenCalledWith(user);
+      expect(libraryService.findAccessibleLibraryIds).not.toHaveBeenCalled();
+      expect(queryBuilder.buildWhere).toHaveBeenCalledWith(undefined, expect.objectContaining({ accessibleLibraryIds: [5] }));
       expect(bookRepo.findDistinctLibraryIdsByWhere).not.toHaveBeenCalled();
+    });
+
+    it('rejects a superuser edit query targeting a non-editable personal manga library', async () => {
+      const { service, libraryService } = makeService();
+      const user = makeUser({ isSuperuser: true });
+      libraryService.findEditableLibraryIds.mockResolvedValue([5]);
+
+      await expect(service.resolveSelectionToIds({ query: { libraryId: 99 } }, user, 'editor')).rejects.toThrow(ForbiddenException);
+    });
+
+    it('materializes unbuilt manga CBZs before exporting a zip', async () => {
+      const mangaArchive = { ensure: vi.fn().mockResolvedValue(undefined) };
+      const { service, bookRepo } = makeService({ mangaArchive });
+      const user = makeUser({ id: 7 });
+      bookRepo.findLibraryIdsByBookIds.mockResolvedValue([{ id: 40, libraryId: 99 }]);
+      bookRepo.findPrimaryFilesByBookIds.mockResolvedValue([
+        {
+          id: 501,
+          bookId: 40,
+          absolutePath: '/data/manga/7/40/manga-40.cbz',
+          format: 'cbz',
+          sizeBytes: null,
+          mediaOverlayAvailable: false,
+          mangaOwnerId: 7,
+        },
+      ]);
+      bookRepo.findPatternMetadataByBookIds.mockResolvedValue([{ bookId: 40, title: 'Pepper', authors: [], series: null, seriesIndex: null }]);
+      mockStat.mockResolvedValue({ size: 2048 } as never);
+
+      const plan = await service.getExportFiles([40], user, 'primary');
+
+      expect(mangaArchive.ensure).toHaveBeenCalledWith(501, user);
+      expect(mockStat).toHaveBeenCalledWith('/data/manga/7/40/manga-40.cbz');
+      expect(plan.files).toEqual([{ absolutePath: '/data/manga/7/40/manga-40.cbz', zipPath: 'manga-40.cbz', sizeBytes: 2048 }]);
     });
 
     it('rejects explicit selections when any requested book id is missing', async () => {

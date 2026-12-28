@@ -861,7 +861,7 @@ export class BookController {
     },
   })
   async bulkSetMetadata(@Body() dto: BulkSetMetadataDto, @CurrentUser() user: RequestUser) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
     return this.bookService.bulkSetMetadata(ids, dto.field, dto.value ?? null, user);
   }
 
@@ -879,7 +879,7 @@ export class BookController {
     },
   })
   async bulkUpdateTags(@Body() dto: BulkUpdateTagsDto, @CurrentUser() user: RequestUser) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
     return this.bookService.bulkUpdateTags(ids, dto.mode, dto.tags, user);
   }
 
@@ -897,7 +897,7 @@ export class BookController {
     },
   })
   async bulkSetMetadataLock(@Body() dto: BulkSetMetadataLockDto, @CurrentUser() user: RequestUser) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
     return this.bookService.bulkSetMetadataLock(ids, dto.locked, user);
   }
 
@@ -915,7 +915,7 @@ export class BookController {
     },
   })
   async bulkEditMetadata(@Body() dto: BulkEditMetadataDto, @CurrentUser() user: RequestUser) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
     return this.bookService.bulkEditMetadata(ids, dto.fields, user);
   }
 

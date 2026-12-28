@@ -47,6 +47,7 @@ describe('LibraryService', () => {
     findAllIds: vi.fn(),
     findExistingIds: vi.fn(),
     findGrantedLevels: vi.fn(),
+    findPersonalOwner: vi.fn().mockResolvedValue(null),
     findGrantedLevel: vi.fn(),
     findIsSuperuser: vi.fn(),
   };

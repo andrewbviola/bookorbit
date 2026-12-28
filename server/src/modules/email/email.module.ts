@@ -3,6 +3,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { UserModule } from '../user/user.module';
 import { BookModule } from '../book/book.module';
 import { LibraryModule } from '../library/library.module';
+import { MangaModule } from '../manga/manga.module';
 import { NotificationModule } from '../notification/notification.module';
 import { EmailAdminLogController } from './email-admin-log.controller';
 import { EmailBookAccessService } from './email-book-access.service';
@@ -36,7 +37,7 @@ import { EmailTransportService } from './email-transport.service';
 import { SystemMailService } from './system-mail.service';
 
 @Module({
-  imports: [UserModule, forwardRef(() => BookModule), forwardRef(() => LibraryModule), forwardRef(() => NotificationModule)],
+  imports: [UserModule, MangaModule, forwardRef(() => BookModule), forwardRef(() => LibraryModule), forwardRef(() => NotificationModule)],
   controllers: [
     EmailProviderController,
     EmailRecipientController,

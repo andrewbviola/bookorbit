@@ -172,6 +172,9 @@ function makeController() {
     verifyBookAccess: vi.fn(),
     getKoboState: vi.fn(),
     setReadStatus: vi.fn(),
+    bulkSetMetadata: vi.fn(),
+    bulkUpdateTags: vi.fn(),
+    bulkSetMetadataLock: vi.fn(),
     getDetail: vi.fn(),
     getReadAloudSync: vi.fn(),
     resolveSelectionToIds: vi.fn().mockImplementation((dto: { bookIds?: number[] }) => Promise.resolve(dto.bookIds ?? [])),
@@ -1345,9 +1348,23 @@ describe('BookController', () => {
 
       const result = await controller.bulkEditMetadata({ bookIds: [7, 9], fields } as never, user);
 
-      expect(bookService.resolveSelectionToIds).toHaveBeenCalledWith({ bookIds: [7, 9], fields }, user);
+      expect(bookService.resolveSelectionToIds).toHaveBeenCalledWith({ bookIds: [7, 9], fields }, user, 'editor');
       expect(bookService.bulkEditMetadata).toHaveBeenCalledWith([7, 9], fields, user);
       expect(result).toEqual(expectedResult);
+    });
+
+    it('requires editor selection scope for bulk metadata mutation routes', async () => {
+      const { controller, bookService } = makeController();
+      const user = makeUser();
+      bookService.resolveSelectionToIds.mockResolvedValue([7]);
+
+      await controller.bulkSetMetadata({ query: {}, field: 'publisher', value: 'Acme' } as never, user);
+      await controller.bulkUpdateTags({ query: {}, mode: 'add', tags: ['Sci-Fi'] } as never, user);
+      await controller.bulkSetMetadataLock({ query: {}, locked: true } as never, user);
+
+      expect(bookService.resolveSelectionToIds).toHaveBeenNthCalledWith(1, { query: {}, field: 'publisher', value: 'Acme' }, user, 'editor');
+      expect(bookService.resolveSelectionToIds).toHaveBeenNthCalledWith(2, { query: {}, mode: 'add', tags: ['Sci-Fi'] }, user, 'editor');
+      expect(bookService.resolveSelectionToIds).toHaveBeenNthCalledWith(3, { query: {}, locked: true }, user, 'editor');
     });
 
     it('has the correct permission and audit decorators', () => {

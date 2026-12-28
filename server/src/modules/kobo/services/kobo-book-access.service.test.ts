@@ -35,6 +35,7 @@ describe('KoboBookAccessService', () => {
     };
 
     const libraryScope = new LibraryScopeService({
+      findAllIds: () => Promise.resolve((options.accessRows ?? []).map(({ libraryId }) => libraryId)),
       findIsSuperuser: () => Promise.resolve(options.user?.isSuperuser === true),
       findGrantedLevels: () => Promise.resolve((options.accessRows ?? []).map(({ libraryId }) => ({ id: libraryId, accessLevel: 'viewer' }))),
     } as never);
@@ -55,13 +56,13 @@ describe('KoboBookAccessService', () => {
     await expect(service.assertBookAccessible(7, 99)).rejects.toThrow(NotFoundException);
   });
 
-  it('returns null accessible library ids for superusers and scoped ids for regular users', async () => {
+  it('scopes accessible library ids for both superusers and regular users', async () => {
     const superuser = createService({
       user: { isSuperuser: true },
       accessRows: [{ libraryId: 10 }],
       book: { id: 42, libraryId: 10 },
     });
-    await expect(superuser.service.getAccessibleLibraryIds(7)).resolves.toBeNull();
+    await expect(superuser.service.getAccessibleLibraryIds(7)).resolves.toEqual([10]);
 
     const regular = createService({
       user: { isSuperuser: false },

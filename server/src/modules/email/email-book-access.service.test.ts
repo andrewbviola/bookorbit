@@ -3,7 +3,9 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { RequestUser } from '../../common/types/request-user';
 import { BookReadService } from '../book/book-read.service';
 import { LibraryService } from '../library/library.service';
+import { MangaReaderService } from '../manga/manga-reader.service';
 import { EmailBookAccessService } from './email-book-access.service';
+import { EmailBookReadRepository } from './email-book-read.repository';
 import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
 
 describe('EmailBookAccessService', () => {
@@ -27,6 +29,8 @@ describe('EmailBookAccessService', () => {
   let service: EmailBookAccessService;
   let bookReadService: { findLibraryIdsByBookIds: ReturnType<typeof vi.fn> };
   let libraryService: { verifyAccess: ReturnType<typeof vi.fn> };
+  let bookReadRepository: { findMangaFileIds: ReturnType<typeof vi.fn> };
+  let mangaReader: { file: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     bookReadService = {
@@ -36,7 +40,14 @@ describe('EmailBookAccessService', () => {
     libraryService = {
       verifyAccess: vi.fn().mockResolvedValue(undefined),
     };
-    service = new EmailBookAccessService(bookReadService as unknown as BookReadService, libraryService as unknown as LibraryService);
+    bookReadRepository = { findMangaFileIds: vi.fn().mockResolvedValue([]) };
+    mangaReader = { file: vi.fn().mockResolvedValue({}) };
+    service = new EmailBookAccessService(
+      bookReadService as unknown as BookReadService,
+      libraryService as unknown as LibraryService,
+      bookReadRepository as unknown as EmailBookReadRepository,
+      mangaReader as unknown as MangaReaderService,
+    );
   });
 
   it('verifies access for each unique book id', async () => {
@@ -64,5 +75,29 @@ describe('EmailBookAccessService', () => {
     libraryService.verifyAccess.mockRejectedValue(new ForbiddenException('No access to this library'));
 
     await expect(service.assertUserCanAccessBook(1, user)).rejects.toThrow(ForbiddenException);
+    expect(bookReadRepository.findMangaFileIds).not.toHaveBeenCalled();
+  });
+
+  it('checks manga access for the requester itself, and only for the manga in a selection', async () => {
+    bookReadService.findLibraryIdsByBookIds.mockResolvedValue([
+      { id: 1, libraryId: 10 },
+      { id: 2, libraryId: 11 },
+    ]);
+    bookReadRepository.findMangaFileIds.mockResolvedValue([20]);
+
+    await service.assertUserCanAccessBooks([1, 2], user);
+
+    expect(bookReadRepository.findMangaFileIds).toHaveBeenCalledTimes(1);
+    expect(bookReadRepository.findMangaFileIds).toHaveBeenCalledWith([1, 2]);
+    expect(mangaReader.file).toHaveBeenCalledTimes(1);
+    expect(mangaReader.file).toHaveBeenCalledWith(20, user);
+  });
+
+  it('refuses a manga the requester can see but may not read', async () => {
+    bookReadService.findLibraryIdsByBookIds.mockResolvedValue([{ id: 1, libraryId: 10 }]);
+    bookReadRepository.findMangaFileIds.mockResolvedValue([20]);
+    mangaReader.file.mockRejectedValue(new ForbiddenException('Manga access is required'));
+
+    await expect(service.assertUserCanAccessBook(1, user)).rejects.toThrow('Manga access is required');
   });
 });

@@ -12,8 +12,11 @@ const GRANTS: { id: number; accessLevel: AccessLevel }[] = [
 
 function makeService() {
   const repo = {
-    findAllIds: vi.fn(() => Promise.resolve([...ALL_LIBRARIES])),
-    findExistingIds: vi.fn((ids: readonly number[]) => Promise.resolve(ALL_LIBRARIES.filter((id) => ids.includes(id)))),
+    findAllIds: vi.fn((_userId: number, _editable?: boolean, ids?: readonly number[]) =>
+      Promise.resolve(ALL_LIBRARIES.filter((id) => !ids || ids.includes(id))),
+    ),
+    findPersonalId: vi.fn().mockResolvedValue(null),
+    findPersonalOwner: vi.fn().mockResolvedValue(null),
     findGrantedLevels: vi.fn((_userId: number, levels?: readonly AccessLevel[]) =>
       Promise.resolve(GRANTS.filter((grant) => !levels || levels.includes(grant.accessLevel))),
     ),
@@ -33,13 +36,22 @@ const regular: LibraryScopeSubject = { id: 5, isSuperuser: false };
 const superuser: LibraryScopeSubject = { id: 1, isSuperuser: true };
 
 describe('LibraryScopeService', () => {
-  it('lets a superuser see every library without reading grants', async () => {
+  it('limits a superuser to shared and owned libraries without reading grants', async () => {
     const { service, repo } = makeService();
     expect(service.seesAllLibraries(superuser)).toBe(true);
-    expect(await service.visibleIdsOrAll(superuser)).toBeNull();
+    expect(await service.visibleIdsOrAll(superuser)).toEqual(ALL_LIBRARIES);
     expect(await service.visibleIds(superuser)).toEqual(ALL_LIBRARIES);
     expect(await service.levelFor(superuser, 3)).toBe('owner');
     expect(repo.findGrantedLevel).not.toHaveBeenCalled();
+  });
+
+  it('keeps a personal library private even from a superuser or their key and read-only to its owner', async () => {
+    const { service, repo } = makeService();
+    repo.findPersonalOwner.mockResolvedValue(7);
+    expect(await service.levelFor(superuser, 3)).toBeNull();
+    expect(await service.levelFor({ ...superuser, credential: key({ ownerIsSuperuser: true }) }, 3)).toBeNull();
+    expect(await service.levelFor({ ...superuser, id: 7 }, 3)).toBe('viewer');
+    await expect(service.assertShared(3)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('limits a regular user to their grants', async () => {
@@ -100,7 +112,7 @@ describe('LibraryScopeService', () => {
   it('looks up the owner when only a user id is known', async () => {
     const { service, repo } = makeService();
     repo.findIsSuperuser.mockResolvedValueOnce(true);
-    expect(await service.visibleIdsOrAllForUserId(1)).toBeNull();
+    expect(await service.visibleIdsOrAllForUserId(1)).toEqual(ALL_LIBRARIES);
     expect(await service.visibleIdsOrAllForUserId(5)).toEqual([1, 2]);
   });
 });

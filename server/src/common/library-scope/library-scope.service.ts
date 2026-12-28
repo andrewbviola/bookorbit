@@ -19,7 +19,7 @@ export function meetsAccessLevel(level: AccessLevel | null, required: AccessLeve
  *
  * "Superuser" used to mean both "has administrator powers" and "sees every library". An API key
  * separates the two: a superuser's key without administrator access is not `isSuperuser`, yet still
- * sees every library, and any key may be limited to fewer libraries than its owner. Every decision
+ * sees every shared library, and any key may be limited to fewer libraries than its owner. Every decision
  * about the requester's own libraries goes through here so that both rules hold on every route.
  * Questions about other users (who to notify, who loses access) do not.
  */
@@ -27,7 +27,7 @@ export function meetsAccessLevel(level: AccessLevel | null, required: AccessLeve
 export class LibraryScopeService {
   constructor(private readonly repo: LibraryScopeRepository) {}
 
-  /** True when the principal sees every library, now and in future, with no list to filter by. */
+  /** True when the principal sees all shared libraries. Personal libraries still require ownership. */
   seesAllLibraries(user: LibraryScopeSubject): boolean {
     const credential = apiKeyCredentialOf(user);
     if (!credential) return user.isSuperuser;
@@ -36,14 +36,13 @@ export class LibraryScopeService {
 
   /** Visible library ids in display order. */
   async visibleIds(user: LibraryScopeSubject): Promise<number[]> {
-    if (this.seesAllLibraries(user)) return this.repo.findAllIds();
+    if (this.seesAllLibraries(user)) return this.repo.findAllIds(user.id);
     return this.limitedIds(user);
   }
 
-  /** Visible library ids, or null when the principal sees every library and no filter is needed. */
+  /** Keep the nullable catalog contract, but always scope reads now that libraries can be private. */
   async visibleIdsOrAll(user: LibraryScopeSubject): Promise<number[] | null> {
-    if (this.seesAllLibraries(user)) return null;
-    return this.limitedIds(user);
+    return this.visibleIds(user);
   }
 
   /**
@@ -58,7 +57,7 @@ export class LibraryScopeService {
   async editableIds(user: LibraryScopeSubject): Promise<number[]> {
     const credential = apiKeyCredentialOf(user);
     if (credential?.access === 'read') return [];
-    if (this.seesAllLibraries(user)) return this.repo.findAllIds();
+    if (this.seesAllLibraries(user)) return this.repo.findAllIds(user.id, true);
     return this.limitedIds(user, EDITOR_LEVELS);
   }
 
@@ -67,8 +66,17 @@ export class LibraryScopeService {
     const credential = apiKeyCredentialOf(user);
     if (credential?.libraryIds && !credential.libraryIds.includes(libraryId)) return null;
     const ownerIsSuperuser = credential ? credential.ownerIsSuperuser : user.isSuperuser;
-    const level: AccessLevel | null = ownerIsSuperuser ? 'owner' : await this.repo.findGrantedLevel(user.id, libraryId);
+    if (ownerIsSuperuser) {
+      const owner = await this.repo.findPersonalOwner(libraryId);
+      if (owner !== null) return owner === user.id ? 'viewer' : null;
+      return this.capped('owner', credential?.access);
+    }
+    const level = await this.repo.findGrantedLevel(user.id, libraryId);
     return this.capped(level, credential?.access);
+  }
+
+  async assertShared(libraryId: number): Promise<void> {
+    if ((await this.repo.findPersonalOwner(libraryId)) !== null) throw new ForbiddenException('This library is managed by the manga reader');
   }
 
   async canSee(user: LibraryScopeSubject, libraryId: number): Promise<boolean> {
@@ -100,8 +108,11 @@ export class LibraryScopeService {
     const ownerIsSuperuser = credential ? credential.ownerIsSuperuser : user.isSuperuser;
     let rows: { id: number; accessLevel: AccessLevel }[];
     if (ownerIsSuperuser) {
-      const ids = credential?.libraryIds ? await this.repo.findExistingIds(credential.libraryIds) : await this.repo.findAllIds();
-      rows = ids.map((id) => ({ id, accessLevel: 'owner' as AccessLevel }));
+      const [ids, personalId] = await Promise.all([
+        this.repo.findAllIds(user.id, false, credential?.libraryIds ?? undefined),
+        this.repo.findPersonalId(user.id),
+      ]);
+      rows = ids.map((id) => ({ id, accessLevel: id === personalId ? 'viewer' : 'owner' }));
     } else {
       rows = await this.repo.findGrantedLevels(user.id);
       if (credential?.libraryIds) {
@@ -114,7 +125,7 @@ export class LibraryScopeService {
 
   private async limitedIds(user: LibraryScopeSubject, levels?: readonly AccessLevel[]): Promise<number[]> {
     const credential = apiKeyCredentialOf(user);
-    if (credential?.ownerIsSuperuser) return this.repo.findExistingIds(credential.libraryIds ?? []);
+    if (credential?.ownerIsSuperuser) return this.repo.findAllIds(user.id, !!levels, credential.libraryIds ?? []);
     const rows = await this.repo.findGrantedLevels(user.id, levels);
     const ids = rows.map(({ id }) => id);
     if (!credential?.libraryIds) return ids;

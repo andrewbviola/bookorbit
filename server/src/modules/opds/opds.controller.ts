@@ -40,6 +40,7 @@ import { parseSortParam } from './opds-sort.helpers';
 import { BookService } from '../book/book.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
+import { MangaArchiveService } from '../manga/manga-archive.service';
 
 const MAX_AUTHOR_ID = 2_147_483_647;
 
@@ -55,6 +56,7 @@ export class OpdsController {
     private readonly scanner: ScannerService,
     @Optional() private readonly audiolessEpubService?: AudiolessEpubService,
     @Optional() private readonly selections?: DeliverySelectionService,
+    @Optional() private readonly mangaArchive?: MangaArchiveService,
   ) {}
 
   private readonly logger = new Logger(OpdsController.name);
@@ -349,10 +351,16 @@ export class OpdsController {
     const variant = override ?? user.readAloudDelivery;
     await this.opdsBookService.validateBookAccess(bookId, user.userId, user.isSuperuser, user.contentFilters);
 
-    const bookFiles = await this.opdsBookService.getBookFiles(bookId, fileId, variant === 'original');
+    let bookFiles = await this.opdsBookService.getBookFiles(bookId, fileId, variant === 'original');
+    const isManga = bookFiles?.mangaOwnerId != null;
+    if (bookFiles && isManga) {
+      await this.mangaArchive!.ensureForAccount(bookFiles.id, user.userId);
+      // Building the CBZ records the size, mtime and inode that delivery compares with the disk.
+      bookFiles = await this.opdsBookService.getBookFiles(bookId, bookFiles.id);
+    }
     if (!bookFiles) throw new NotFoundException('File not found');
 
-    const { absolutePath, format } = bookFiles;
+    const { absolutePath, format, id: sourceFileId, libraryId } = bookFiles;
     if (this.selections) {
       const artifact = await this.selections
         .prepare(
@@ -365,8 +373,9 @@ export class OpdsController {
           override !== undefined,
         )
         .catch((error: unknown) => {
-          if (error instanceof StaleDeliverySourceException)
-            this.scanner.rescanRegisteredFile(bookFiles.libraryId, bookId, bookFiles.id, absolutePath);
+          // A rescan would overwrite the manga's source metadata with the ComicInfo in its generated CBZ.
+          if (error instanceof StaleDeliverySourceException && !isManga)
+            this.scanner.rescanRegisteredFile(libraryId, bookId, sourceFileId, absolutePath);
           throw error;
         });
       const filename = await this.bookService.resolveDownloadFilename({

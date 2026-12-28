@@ -30,6 +30,7 @@ export class LibraryAccessGuard implements CanActivate {
     if (!required) {
       const limit = apiKeyCredentialOf(user)?.libraryIds;
       if (limit && !limit.includes(libraryId)) throw new ForbiddenException('No library access');
+      await this.libraryScope.assertShared(libraryId);
       return true;
     }
 

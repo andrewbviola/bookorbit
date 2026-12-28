@@ -341,6 +341,8 @@ function makeService(
     getThumbnailPath: vi.fn().mockResolvedValue(join('/data', 'authors', '134', 'thumbnail.jpg')),
   };
 
+  const mangaArchive = { ensureForAccount: vi.fn().mockResolvedValue(undefined) };
+
   const service = new KoreaderCatalogService(
     opdsBookService as never,
     bookService as never,
@@ -356,6 +358,7 @@ function makeService(
     authorImageStorage as never,
     undefined,
     achievementService as never,
+    mangaArchive as never,
   );
 
   return {
@@ -371,6 +374,7 @@ function makeService(
     recommendationService,
     pluginService,
     koreaderService,
+    mangaArchive,
   };
 }
 
@@ -2497,6 +2501,42 @@ describe('KoreaderCatalogService', () => {
 
       expect(bookService.createAudiolessEpubDownload).not.toHaveBeenCalled();
       expect(mockCreateReadStream).toHaveBeenCalledWith('/path/to/library/dune.epub');
+    });
+
+    it('builds a private manga CBZ for its owner, then serves the file record read after the build', async () => {
+      const { service, bookService, mangaArchive } = makeService();
+      const manga = { ...readAlongFile, format: 'cbz', mediaOverlayAvailable: false, mangaOwnerId: 7 };
+      bookService.verifyFileAccess
+        .mockResolvedValueOnce({ ...manga, absolutePath: '/before-build.cbz' })
+        .mockResolvedValueOnce({ ...manga, absolutePath: '/after-build.cbz' });
+      const reply = makeReply();
+
+      await service.streamFile(makeUser({ id: 7 }), 100, reply as never);
+
+      expect(mangaArchive.ensureForAccount).toHaveBeenCalledWith(100, 7);
+      expect(mangaArchive.ensureForAccount.mock.invocationCallOrder[0]).toBeLessThan(mockStat.mock.invocationCallOrder[0]);
+      expect(mockCreateReadStream).toHaveBeenCalledWith('/after-build.cbz');
+    });
+
+    it('streams nothing when the manga CBZ is refused', async () => {
+      const { service, bookService, mangaArchive } = makeService();
+      bookService.verifyFileAccess.mockResolvedValueOnce({ ...readAlongFile, format: 'cbz', mediaOverlayAvailable: false, mangaOwnerId: 7 });
+      mangaArchive.ensureForAccount.mockRejectedValueOnce(new ForbiddenException('Manga access is required'));
+      const reply = makeReply();
+
+      await expect(service.streamFile(makeUser({ id: 7 }), 100, reply as never)).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(mockCreateReadStream).not.toHaveBeenCalled();
+      expect(reply.send).not.toHaveBeenCalled();
+    });
+
+    it('does not consult the manga archive or read an ordinary file twice', async () => {
+      const { service, bookService, mangaArchive } = makeService();
+
+      await service.streamFile(makeUser({ id: 7 }), 100, makeReply() as never);
+
+      expect(mangaArchive.ensureForAccount).not.toHaveBeenCalled();
+      expect(bookService.verifyFileAccess).toHaveBeenCalledTimes(1);
     });
 
     it('rejects a file that is not library content', async () => {

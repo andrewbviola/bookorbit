@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { MangaModule } from '../manga/manga.module';
 import { KoreaderAnnotationExchangeService } from './koreader-annotation-exchange.service';
 import { KoreaderBookmarkExchangeService } from './koreader-bookmark-exchange.service';
 import { KoreaderBookmarkRepository } from './koreader-bookmark.repository';
@@ -26,6 +27,10 @@ import { KoreaderStatsService } from './koreader-stats.service';
 import { KoreaderSyncEstimateCleanupService } from './koreader-sync-estimate-cleanup.service';
 
 describe('KoreaderModule', () => {
+  it('imports the manga services its downloads depend on', () => {
+    expect(Reflect.getMetadata('imports', KoreaderModule)).toEqual(expect.arrayContaining([MangaModule]));
+  });
+
   it('registers expected controllers, providers, and exports', () => {
     expect(Reflect.getMetadata('controllers', KoreaderModule)).toEqual([
       KoreaderDeliveryController,

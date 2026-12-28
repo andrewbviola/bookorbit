@@ -80,6 +80,7 @@ import type {
   OpdsPreviewBookRow,
   OpdsVisibleAuthor,
 } from '../opds/opds-book.service';
+import { MangaArchiveService } from '../manga/manga-archive.service';
 import { RecommendationService } from '../recommendation/recommendation.service';
 import { UserBookStatusService } from '../user-book-status/user-book-status.service';
 import { KoreaderCatalogBooksQueryDto, KoreaderCatalogBooksSearchDto, KoreaderCatalogManifestQueryDto } from './dto/koreader-catalog-query.dto';
@@ -231,6 +232,7 @@ export class KoreaderCatalogService {
     private readonly authorImageStorage: AuthorImageStorageService,
     @Optional() private readonly deliverySelection?: DeliverySelectionService,
     @Optional() private readonly achievementService?: AchievementService,
+    @Optional() private readonly mangaArchive?: MangaArchiveService,
   ) {}
 
   getRoot(): { sections: KoreaderCatalogEntry[] } {
@@ -821,9 +823,14 @@ export class KoreaderCatalogService {
   }
 
   async streamFile(user: RequestUser, fileId: number, reply: FastifyReply, variant?: ReadAloudDeliveryVariant, selection?: string): Promise<void> {
-    const file = await this.bookService.verifyFileAccess(fileId, user);
+    let file = await this.bookService.verifyFileAccess(fileId, user);
     if (file.role !== 'content') {
       throw new NotFoundException('File not found');
+    }
+    if (file.mangaOwnerId != null) {
+      await this.mangaArchive!.ensureForAccount(fileId, user.id);
+      // Building the CBZ takes a while and changes the file record, so both are read again.
+      file = await this.bookService.verifyFileAccess(fileId, user);
     }
 
     if (variant) {

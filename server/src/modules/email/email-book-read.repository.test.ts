@@ -2,12 +2,14 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn((...clauses: unknown[]) => ({ op: 'and', clauses })),
   asc: vi.fn((column: unknown) => ({ op: 'asc', column })),
   eq: vi.fn((left: unknown, right: unknown) => ({ op: 'eq', left, right })),
+  getTableColumns: vi.fn(() => ({ id: 'id-column' })),
+  inArray: vi.fn((column: unknown, values: unknown) => ({ op: 'inArray', column, values })),
   sql: vi.fn((parts: TemplateStringsArray, ...values: unknown[]) => ({ op: 'sql', parts, values })),
 }));
 
 import { and, eq } from 'drizzle-orm';
 
-import { authors, bookAuthors, bookFiles, bookTags, books, tags } from '../../db/schema';
+import { authors, bookAuthors, bookFiles, bookTags, books, libraries, mangaSeries, tags } from '../../db/schema';
 import { EmailBookReadRepository } from './email-book-read.repository';
 
 function selectChain() {
@@ -76,6 +78,33 @@ describe('EmailBookReadRepository', () => {
     expect(chain.from).toHaveBeenCalledWith(bookFiles);
     expect(eq).toHaveBeenCalledWith(bookFiles.bookId, 8);
     expect(chain.orderBy).toHaveBeenCalledWith({ op: 'asc', column: bookFiles.sortOrder }, { op: 'asc', column: bookFiles.id });
+  });
+
+  it('marks each file with its private manga owner without a second query', async () => {
+    const chain = selectChain();
+    chain.limit.mockResolvedValue([{ id: 5, mangaOwnerId: 7 }]);
+    chain.orderBy.mockResolvedValue([{ id: 5, mangaOwnerId: null }]);
+    const db = { select: vi.fn().mockReturnValue(chain) };
+    const repo = new EmailBookReadRepository(db as never);
+
+    await expect(repo.findFileForBook(3, 5)).resolves.toEqual({ id: 5, mangaOwnerId: 7 });
+    await expect(repo.findFilesByBookId(3)).resolves.toEqual([{ id: 5, mangaOwnerId: null }]);
+
+    expect(db.select).toHaveBeenCalledTimes(2);
+    expect(db.select).toHaveBeenCalledWith({ id: 'id-column', mangaOwnerId: libraries.mangaOwnerId });
+  });
+
+  it('findMangaFileIds looks up a whole selection at once', async () => {
+    const chain = selectChain();
+    chain.where.mockResolvedValue([{ fileId: 50 }]);
+    const db = { select: vi.fn().mockReturnValue(chain) };
+    const repo = new EmailBookReadRepository(db as never);
+
+    await expect(repo.findMangaFileIds([1, 2, 3])).resolves.toEqual([50]);
+
+    expect(db.select).toHaveBeenCalledTimes(1);
+    expect(chain.from).toHaveBeenCalledWith(mangaSeries);
+    expect(chain.where).toHaveBeenCalledWith({ op: 'inArray', column: mangaSeries.bookId, values: [1, 2, 3] });
   });
 
   it('findLibraryFormatPriority returns the book library priority or null', async () => {

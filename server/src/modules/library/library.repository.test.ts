@@ -4,6 +4,7 @@ vi.mock('drizzle-orm', () => ({
   getTableColumns: vi.fn(() => ({})),
   inArray: vi.fn((left: unknown, right: unknown[]) => ({ op: 'inArray', left, right })),
   or: vi.fn((...clauses: unknown[]) => ({ op: 'or', clauses })),
+  isNull: vi.fn((value: unknown) => ({ op: 'isNull', value })),
   isNotNull: vi.fn((value: unknown) => ({ op: 'isNotNull', value })),
   sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ op: 'sql', text: strings.join(''), values })),
 }));
@@ -90,11 +91,11 @@ describe('LibraryRepository', () => {
     const orderBy = vi.fn().mockResolvedValue([]);
     const groupBy = vi.fn().mockReturnValue({ orderBy });
     const leftJoin = vi.fn();
-    leftJoin.mockReturnValue({ leftJoin, groupBy });
+    leftJoin.mockReturnValue({ leftJoin, where: vi.fn(() => ({ groupBy })) });
     const from = vi.fn().mockReturnValue({ leftJoin });
     db.select.mockReturnValue({ from });
 
-    await repo.findAll();
+    await repo.findAll(1);
 
     expect(db.select).toHaveBeenCalledWith(expect.objectContaining({ workCount: workCountSql }));
     expect(leftJoin).toHaveBeenCalledWith(bookLinks, { op: 'eq', left: bookLinks.bookId, right: books.id });
@@ -111,9 +112,8 @@ describe('LibraryRepository', () => {
     const orderBy = vi.fn().mockResolvedValue([]);
     const groupBy = vi.fn().mockReturnValue({ orderBy });
     const leftJoin = vi.fn();
-    leftJoin.mockReturnValue({ leftJoin, groupBy });
-    const innerJoin = vi.fn().mockReturnValue({ leftJoin });
-    const from = vi.fn().mockReturnValue({ innerJoin });
+    leftJoin.mockReturnValue({ leftJoin, where: vi.fn(() => ({ groupBy })) });
+    const from = vi.fn().mockReturnValue({ leftJoin });
     db.select.mockReturnValue({ from });
 
     await repo.findAllForUser(42);

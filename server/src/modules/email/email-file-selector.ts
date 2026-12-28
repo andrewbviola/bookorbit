@@ -3,7 +3,7 @@ import { isAudioFormat, isContentBookFile } from '@bookorbit/types';
 
 import type { BookFile } from '../../db/schema';
 import { rankFilesByFormatPriority } from '../../common/utils/primary-file-selection.utils';
-import { EmailBookReadRepository } from './email-book-read.repository';
+import { EmailBookReadRepository, type EmailBookFile } from './email-book-read.repository';
 
 /** A file an email can carry: a readable edition, never a cover, sidecar or audiobook track. */
 function isSendable(file: BookFile): boolean {
@@ -14,7 +14,12 @@ function isSendable(file: BookFile): boolean {
 export class EmailFileSelector {
   constructor(private readonly bookReadRepository: EmailBookReadRepository) {}
 
-  async select(bookId: number, fileId: number | null | undefined, preferredFormat: string | null | undefined, original = false): Promise<BookFile> {
+  async select(
+    bookId: number,
+    fileId: number | null | undefined,
+    preferredFormat: string | null | undefined,
+    original = false,
+  ): Promise<EmailBookFile> {
     if (fileId !== null && fileId !== undefined) {
       const file = await this.bookReadRepository.findFileForBook(bookId, fileId);
       if (!file || !isSendable(file)) throw new NotFoundException('Book file not found');

@@ -1,12 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { authors, bookAuthors, bookFiles, bookMetadata, bookTags, books, libraries, tags } from '../../db/schema';
+import { authors, bookAuthors, bookFiles, bookMetadata, bookTags, books, libraries, mangaSeries, tags } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
+
+/** A book file with the owner of its private manga library, or null for an ordinary book. */
+export type EmailBookFile = Awaited<ReturnType<EmailBookReadRepository['findFilesByBookId']>>[number];
 
 @Injectable()
 export class EmailBookReadRepository {
@@ -22,17 +25,28 @@ export class EmailBookReadRepository {
     return book?.primaryFileId ?? null;
   }
 
-  async findFileForBook(bookId: number, fileId: number): Promise<typeof bookFiles.$inferSelect | null> {
-    const [file] = await this.db
-      .select()
+  private selectFiles() {
+    return this.db
+      .select({ ...getTableColumns(bookFiles), mangaOwnerId: libraries.mangaOwnerId })
       .from(bookFiles)
+      .innerJoin(books, eq(books.id, bookFiles.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId));
+  }
+
+  async findFileForBook(bookId: number, fileId: number) {
+    const [file] = await this.selectFiles()
       .where(and(eq(bookFiles.id, fileId), eq(bookFiles.bookId, bookId)))
       .limit(1);
     return file ?? null;
   }
 
-  findFilesByBookId(bookId: number): Promise<(typeof bookFiles.$inferSelect)[]> {
-    return this.db.select().from(bookFiles).where(eq(bookFiles.bookId, bookId)).orderBy(asc(bookFiles.sortOrder), asc(bookFiles.id));
+  async findFilesByBookId(bookId: number) {
+    return this.selectFiles().where(eq(bookFiles.bookId, bookId)).orderBy(asc(bookFiles.sortOrder), asc(bookFiles.id));
+  }
+
+  async findMangaFileIds(bookIds: number[]): Promise<number[]> {
+    const rows = await this.db.select({ fileId: mangaSeries.fileId }).from(mangaSeries).where(inArray(mangaSeries.bookId, bookIds));
+    return rows.map((row) => row.fileId);
   }
 
   async findLibraryFormatPriority(bookId: number): Promise<string[] | null> {

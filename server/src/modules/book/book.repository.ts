@@ -1924,6 +1924,7 @@ export class BookRepository {
         libraryId: books.libraryId,
         readOnly: libraries.readOnly,
         libraryFolderPath: libraryFolders.path,
+        mangaOwnerId: libraries.mangaOwnerId,
         fileHash: bookFiles.fileHash,
         updatedAt: bookFiles.updatedAt,
         sizeBytes: bookFiles.sizeBytes,
@@ -2625,20 +2626,31 @@ export class BookRepository {
     return row ?? null;
   }
 
-  async findPrimaryFilesByBookIds(
-    bookIds: number[],
-  ): Promise<{ bookId: number; absolutePath: string; format: string | null; sizeBytes: number | null; mediaOverlayAvailable: boolean }[]> {
+  async findPrimaryFilesByBookIds(bookIds: number[]): Promise<
+    {
+      id: number;
+      bookId: number;
+      absolutePath: string;
+      format: string | null;
+      sizeBytes: number | null;
+      mediaOverlayAvailable: boolean;
+      mangaOwnerId: number | null;
+    }[]
+  > {
     if (bookIds.length === 0) return [];
     return this.db
       .select({
+        id: bookFiles.id,
         bookId: books.id,
         absolutePath: bookFiles.absolutePath,
         format: bookFiles.format,
         sizeBytes: bookFiles.sizeBytes,
         mediaOverlayAvailable: bookFiles.mediaOverlayAvailable,
+        mangaOwnerId: libraries.mangaOwnerId,
       })
       .from(books)
       .innerJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
       .where(inArray(books.id, bookIds))
       .orderBy(asc(books.id));
   }
@@ -2673,25 +2685,31 @@ export class BookRepository {
 
   async findAllFilesByBookIds(bookIds: number[]): Promise<
     {
+      id: number;
       bookId: number;
       absolutePath: string;
       format: string | null;
       sizeBytes: number | null;
       sortOrder: number | null;
       mediaOverlayAvailable: boolean;
+      mangaOwnerId: number | null;
     }[]
   > {
     if (bookIds.length === 0) return [];
     return this.db
       .select({
+        id: bookFiles.id,
         bookId: bookFiles.bookId,
         absolutePath: bookFiles.absolutePath,
         format: bookFiles.format,
         sizeBytes: bookFiles.sizeBytes,
         sortOrder: bookFiles.sortOrder,
         mediaOverlayAvailable: bookFiles.mediaOverlayAvailable,
+        mangaOwnerId: libraries.mangaOwnerId,
       })
       .from(bookFiles)
+      .innerJoin(books, eq(books.id, bookFiles.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
       .where(inArray(bookFiles.bookId, bookIds))
       .orderBy(asc(bookFiles.bookId), asc(bookFiles.sortOrder), asc(bookFiles.id));
   }

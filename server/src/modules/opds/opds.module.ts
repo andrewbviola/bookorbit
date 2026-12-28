@@ -6,6 +6,7 @@ import { BookCoverStoreModule } from '../book-cover-store/book-cover-store.modul
 import { UserModule } from '../user/user.module';
 import { UserPreferencesModule } from '../user-preferences/user-preferences.module';
 import { ScannerModule } from '../scanner/scanner.module';
+import { MangaModule } from '../manga/manga.module';
 import { CommonModule } from '../../common/common.module';
 import { OpdsAuthGuard } from './opds-auth.guard';
 import { OpdsBookService } from './opds-book.service';
@@ -17,7 +18,7 @@ import { OpdsUserController } from './opds-user.controller';
 import { OpdsUserService } from './opds-user.service';
 
 @Module({
-  imports: [AppSettingsModule, BookModule, BookCoverStoreModule, UserModule, UserPreferencesModule, CommonModule, ScannerModule],
+  imports: [AppSettingsModule, BookModule, BookCoverStoreModule, UserModule, UserPreferencesModule, CommonModule, ScannerModule, MangaModule],
   controllers: [OpdsController, OpdsUserController],
   providers: [OpdsService, OpdsBookService, OpdsCollectionRepository, OpdsUserService, OpdsAuthGuard, OpdsEnabledGuard],
   exports: [OpdsBookService],

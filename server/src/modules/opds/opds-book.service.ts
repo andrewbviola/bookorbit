@@ -1640,6 +1640,7 @@ export class OpdsBookService {
     readAlong: boolean;
     title: string;
     authorName: string;
+    mangaOwnerId: number | null;
   } | null> {
     const candidates = await this.db
       .select({
@@ -1656,6 +1657,7 @@ export class OpdsBookService {
         title: bookMetadata.title,
         primaryFileId: books.primaryFileId,
         formatPriority: libraries.formatPriority,
+        mangaOwnerId: libraries.mangaOwnerId,
       })
       .from(bookFiles)
       .innerJoin(books, eq(books.id, bookFiles.bookId))
@@ -1697,6 +1699,7 @@ export class OpdsBookService {
       readAlong: file.format?.toLowerCase() === 'epub' && file.mediaOverlayAvailable,
       title: file.title ?? `book-${bookId}`,
       authorName: authorRow?.name ?? '',
+      mangaOwnerId: file.mangaOwnerId,
     };
   }
 

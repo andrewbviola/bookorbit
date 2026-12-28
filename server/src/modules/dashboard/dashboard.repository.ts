@@ -6,7 +6,7 @@ import { BOOK_FORMATS, isAudioFormat, type ContentFilterRules, type ReadStatus }
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
-import { audiobookProgress, bookFiles, bookMetadata, books, bookSeries, readingProgress, userBookStatus } from '../../db/schema';
+import { audiobookProgress, bookFiles, bookMetadata, books, bookSeries, mangaSeries, readingProgress, userBookStatus } from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
 import { seriesIndexSortKey, seriesOrderRank, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
@@ -41,6 +41,33 @@ function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
   return options.excludeAudioOnly ? [excludeAudioOnlyBooks()] : [];
 }
 
+/**
+ * Volume-split manga series insert multiple volume books together; keep one representative per
+ * series in Recently Added (newest batch first, lowest volume within the same batch so an initial
+ * import shows Vol. 1 and a later refresh surfaces the newly added volume).
+ */
+function mangaRecentlyAddedRepresentative(): SQL {
+  return sql`(
+    NOT EXISTS (SELECT 1 FROM ${mangaSeries} ms WHERE ms.book_id = ${books.id})
+    OR NOT EXISTS (
+      SELECT 1
+      FROM ${mangaSeries} self_ms
+      JOIN ${mangaSeries} other_ms
+        ON other_ms.user_id = self_ms.user_id
+        AND other_ms.repository_id IS NOT DISTINCT FROM self_ms.repository_id
+        AND other_ms.source_id = self_ms.source_id
+        AND other_ms.manga_id = self_ms.manga_id
+        AND other_ms.book_id <> self_ms.book_id
+      JOIN ${books} other_b ON other_b.id = other_ms.book_id
+      WHERE self_ms.book_id = ${books.id}
+        AND (
+          other_b.added_at > ${books.addedAt}
+          OR (other_b.added_at = ${books.addedAt} AND other_ms.volume_index < self_ms.volume_index)
+        )
+    )
+  )`;
+}
+
 @Injectable()
 export class DashboardRepository {
   private readonly randomIdBounds = new Map<string, { minId: number; maxId: number; expiresAt: number }>();
@@ -58,7 +85,7 @@ export class DashboardRepository {
     const rows = await this.db
       .select({ id: books.id })
       .from(books)
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), ...cfClauses, ...selectionClauses(options)))
+      .where(and(inArray(books.libraryId, accessibleLibraryIds), mangaRecentlyAddedRepresentative(), ...cfClauses, ...selectionClauses(options)))
       .orderBy(desc(books.addedAt), desc(books.id))
       .limit(limit);
 
@@ -74,7 +101,7 @@ export class DashboardRepository {
       .from(books)
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .leftJoin(bookSeries, and(eq(bookSeries.id, bookMetadata.seriesId), eq(bookSeries.kind, 'periodical')))
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), ...cfClauses))
+      .where(and(inArray(books.libraryId, accessibleLibraryIds), mangaRecentlyAddedRepresentative(), ...cfClauses))
       .orderBy(desc(books.addedAt), desc(books.id))
       .limit(limit);
   }
@@ -101,7 +128,14 @@ export class DashboardRepository {
     const rows = await this.db
       .select({ value: sql<number>`count(*)::int` })
       .from(books)
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), gte(books.addedAt, sql`date_trunc('month', now())`), ...cfClauses));
+      .where(
+        and(
+          inArray(books.libraryId, accessibleLibraryIds),
+          gte(books.addedAt, sql`date_trunc('month', now())`),
+          mangaRecentlyAddedRepresentative(),
+          ...cfClauses,
+        ),
+      );
 
     return rows[0]?.value ?? 0;
   }

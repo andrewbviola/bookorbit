@@ -1,14 +1,21 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import type { RequestUser } from '../../common/types/request-user';
+import { mapWithConcurrency } from '../../common/utils/batch.utils';
 import { BookReadService } from '../book/book-read.service';
 import { LibraryService } from '../library/library.service';
+import { MangaReaderService } from '../manga/manga-reader.service';
+import { EmailBookReadRepository } from './email-book-read.repository';
+
+const MANGA_ACCESS_CONCURRENCY = 4;
 
 @Injectable()
 export class EmailBookAccessService {
   constructor(
     private readonly bookReadService: BookReadService,
     private readonly libraryService: LibraryService,
+    private readonly bookReadRepository: EmailBookReadRepository,
+    private readonly mangaReader: MangaReaderService,
   ) {}
 
   async assertUserCanAccessBook(bookId: number, user: RequestUser): Promise<void> {
@@ -42,5 +49,9 @@ export class EmailBookAccessService {
         }),
       );
     }
+
+    // Library access follows ownership alone. The request must also hold manga access, which an API key may lack.
+    const mangaFileIds = await this.bookReadRepository.findMangaFileIds(uniqueBookIds);
+    await mapWithConcurrency(mangaFileIds, MANGA_ACCESS_CONCURRENCY, (fileId) => this.mangaReader.file(fileId, user));
   }
 }

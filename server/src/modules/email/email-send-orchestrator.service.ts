@@ -17,8 +17,10 @@ import type { RequestUser } from '../../common/types/request-user';
 import { NotificationService } from '../notification/notification.service';
 import { AudiolessEpubService } from '../book/audioless-epub.service';
 import { BookService } from '../book/book.service';
+import { MangaArchiveService } from '../manga/manga-archive.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { EmailBookAccessService } from './email-book-access.service';
+import type { EmailBookFile } from './email-book-read.repository';
 import { EmailFileSelector } from './email-file-selector';
 import { EmailPreferencesService } from './email-preferences.service';
 import { EmailProviderResolver } from './email-provider-resolver';
@@ -71,6 +73,7 @@ export class EmailSendOrchestrator {
     @Optional() private readonly audiolessEpubService?: AudiolessEpubService,
     @Optional() private readonly artifacts?: DeliveryArtifactService,
     @Optional() private readonly users?: UserService,
+    @Optional() private readonly mangaArchive?: MangaArchiveService,
   ) {}
 
   async send(dto: SendBookDto, user: RequestUser): Promise<EmailSendAccepted> {
@@ -136,7 +139,7 @@ export class EmailSendOrchestrator {
         templateId: template.id,
         toEmail: logEntry.toEmail,
         toName: logEntry.toName ?? '',
-        subject: effectiveSubject,
+        subject: this.loggedSubject(file, effectiveSubject),
         deliveryPolicy: logEntry.deliveryPolicy ?? null,
         sourceRevision: logEntry.sourceRevision,
         deviceType: capturedDeviceType,
@@ -266,7 +269,7 @@ export class EmailSendOrchestrator {
       templateId: template.id,
       toEmail: task.recipientEmail,
       toName: task.recipientName,
-      subject: effectiveSubject,
+      subject: this.loggedSubject(file, effectiveSubject),
       deliveryPolicy: task.deliveryPolicy ?? null,
       sourceRevision: task.sourceRevision ?? null,
       deviceType: task.deviceType,
@@ -274,7 +277,8 @@ export class EmailSendOrchestrator {
       dispatchPhase: 'queued',
     });
 
-    if (this.artifacts) {
+    // A manga CBZ may not exist yet. Dispatch builds it and records its revision, so a long series cannot stall this request.
+    if (this.artifacts && file.mangaOwnerId == null) {
       try {
         const source = await this.artifacts.prepare(file, 'original');
         task.sourceRevision = source.sourceRevision;
@@ -294,7 +298,7 @@ export class EmailSendOrchestrator {
     logId: number,
     smtpConfig: Awaited<ReturnType<EmailProviderResolver['resolve']>>['config'],
     task: SendTask,
-    file: BookFile,
+    file: EmailBookFile,
     subject: string,
     bodyText: string,
     attemptCount: number,
@@ -304,6 +308,8 @@ export class EmailSendOrchestrator {
     let accepted = false;
     let smtpStarted = false;
     try {
+      // Built before the access checks below, so they still hold when the message leaves.
+      if (file.mangaOwnerId != null) file = await this.buildMangaFile(file, task);
       if (this.users) {
         const current = await this.users.findByIdWithPermissions(task.userId);
         if (!current?.active || (!current.isSuperuser && !current.permissions.includes(Permission.EmailSend)))
@@ -320,6 +326,7 @@ export class EmailSendOrchestrator {
         await this.sendLogService.updateDelivery(logId, {
           artifactId: attachment.artifact.artifactId,
           actualVariant: attachment.artifact.actualVariant,
+          ...(file.mangaOwnerId != null ? { sourceRevision: attachment.artifact.sourceRevision } : {}),
           dispatchPhase: 'prepared',
           deliveryMetadata: task.capturedArtifact,
         });
@@ -412,6 +419,12 @@ export class EmailSendOrchestrator {
     }
   }
 
+  private async buildMangaFile(file: EmailBookFile, task: SendTask): Promise<EmailBookFile> {
+    await this.mangaArchive!.ensureForAccount(file.id, task.userId);
+    // Building the CBZ records the size, mtime and inode that delivery compares with the disk.
+    return this.fileSelector.select(task.bookId, file.id, null);
+  }
+
   private async prepareAttachment(
     file: BookFile,
     task: SendTask,
@@ -452,6 +465,11 @@ export class EmailSendOrchestrator {
       );
       return original;
     }
+  }
+
+  /** Administrators can read every send log, so a private manga's title stays out of it. The Kindle subject names no book. */
+  private loggedSubject(file: EmailBookFile, subject: string): string | null {
+    return file.mangaOwnerId != null && subject !== KINDLE_CONVERT_SUBJECT ? null : subject;
   }
 
   private buildAttachmentFilename(file: BookFile): string {

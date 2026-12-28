@@ -1,5 +1,6 @@
 import { MODULE_METADATA } from '@nestjs/common/constants';
 
+import { MangaModule } from '../manga/manga.module';
 import { EmailAdminLogController } from './email-admin-log.controller';
 import { EmailBookAccessService } from './email-book-access.service';
 import { EmailBookReadRepository } from './email-book-read.repository';
@@ -47,6 +48,10 @@ describe('EmailModule metadata', () => {
         EmailAdminLogController,
       ]),
     );
+  });
+
+  it('imports the manga services its deliveries depend on', () => {
+    expect(Reflect.getMetadata(MODULE_METADATA.IMPORTS, EmailModule)).toEqual(expect.arrayContaining([MangaModule]));
   });
 
   it('registers required providers and exports runtime integration services', () => {

@@ -8,7 +8,7 @@ vi.mock('fs/promises', () => ({
 
 import { createReadStream } from 'fs';
 import { stat } from 'fs/promises';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { MockedFunction } from 'vitest';
 
@@ -20,11 +20,14 @@ import { OpdsEnabledGuard } from './opds-enabled.guard';
 import { BookService } from '../book/book.service';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import { ScannerService } from '../scanner/scanner.service';
+import { StaleDeliverySourceException } from '../book/delivery-artifact.service';
+import { DeliverySelectionService } from '../book/delivery-selection.service';
+import { MangaArchiveService } from '../manga/manga-archive.service';
 
 const mockCreateReadStream = createReadStream as MockedFunction<typeof createReadStream>;
 const mockStat = stat as MockedFunction<typeof stat>;
 
-async function makeController() {
+async function makeController({ withSelections = false } = {}) {
   const opdsService = {
     generateRootNavigation: vi.fn().mockReturnValue('<root />'),
     generateLibrariesNavigation: vi.fn().mockReturnValue('<libraries />'),
@@ -62,6 +65,13 @@ async function makeController() {
     resolve: vi.fn().mockResolvedValue(null),
   };
 
+  const scanner = { rescanRegisteredFile: vi.fn() };
+  const mangaArchive = { ensureForAccount: vi.fn().mockResolvedValue(undefined) };
+  const selections = {
+    prepare: vi.fn().mockResolvedValue({ actualVariant: 'original' }),
+    stream: vi.fn().mockResolvedValue(undefined),
+  };
+
   const module = await Test.createTestingModule({
     controllers: [OpdsController],
     providers: [
@@ -69,7 +79,9 @@ async function makeController() {
       { provide: OpdsBookService, useValue: opdsBookService },
       { provide: BookService, useValue: bookService },
       { provide: BookCoverStore, useValue: coverStore },
-      { provide: ScannerService, useValue: { rescanRegisteredFile: vi.fn() } },
+      { provide: ScannerService, useValue: scanner },
+      { provide: MangaArchiveService, useValue: mangaArchive },
+      ...(withSelections ? [{ provide: DeliverySelectionService, useValue: selections }] : []),
     ],
   })
     .overrideGuard(OpdsEnabledGuard)
@@ -84,6 +96,9 @@ async function makeController() {
     opdsBookService,
     bookService,
     coverStore,
+    scanner,
+    mangaArchive,
+    selections,
   };
 }
 
@@ -654,6 +669,76 @@ describe('OpdsController', () => {
     expect(reply.header).toHaveBeenCalledWith('Content-Length', 12345);
     expect(reply.type).toHaveBeenCalledWith('application/epub+zip');
     expect(reply.send).toHaveBeenCalledWith(stream);
+  });
+
+  describe('private manga downloads', () => {
+    const user = { userId: 2, opdsUserId: 9, isSuperuser: false } as never;
+    const unbuilt = {
+      id: 55,
+      libraryId: 3,
+      absolutePath: '/data/manga/2/99/manga-99.cbz',
+      format: 'cbz',
+      readAlong: false,
+      contentVersion: '2026-01-01T00:00:00.000Z',
+      mangaOwnerId: 2 as number | null,
+      mtime: null as Date | null,
+      sizeBytes: null as number | null,
+      ino: 0n,
+    };
+    const built = { ...unbuilt, mtime: new Date('2026-12-01T00:00:00.000Z'), sizeBytes: 900, ino: 44n };
+
+    it('builds the CBZ for the account and delivers the file record written by the build', async () => {
+      const { controller, opdsBookService, mangaArchive, selections } = await makeController({ withSelections: true });
+      opdsBookService.getBookFiles.mockResolvedValueOnce(unbuilt).mockResolvedValueOnce(built);
+
+      await controller.download(99, 0, user, makeReply());
+
+      expect(mangaArchive.ensureForAccount).toHaveBeenCalledWith(55, 2);
+      expect(opdsBookService.getBookFiles).toHaveBeenLastCalledWith(99, 55);
+      expect(selections.prepare).toHaveBeenCalledTimes(1);
+      expect(selections.prepare.mock.calls[0][2]).toMatchObject({ id: 55, mtime: built.mtime, sizeBytes: 900, ino: 44n });
+      expect(selections.stream).toHaveBeenCalledTimes(1);
+    });
+
+    it('delivers nothing when the account may not read the manga', async () => {
+      const { controller, opdsBookService, mangaArchive, selections } = await makeController({ withSelections: true });
+      opdsBookService.getBookFiles.mockResolvedValue(unbuilt);
+      mangaArchive.ensureForAccount.mockRejectedValue(new ForbiddenException('Manga access is required'));
+
+      await expect(controller.download(99, 55, user, makeReply())).rejects.toThrow(ForbiddenException);
+      expect(selections.prepare).not.toHaveBeenCalled();
+    });
+
+    it('checks library access before building anything', async () => {
+      const { controller, opdsBookService, mangaArchive } = await makeController({ withSelections: true });
+      opdsBookService.validateBookAccess.mockRejectedValue(new ForbiddenException('No access to this book'));
+
+      await expect(controller.download(99, 55, user, makeReply())).rejects.toThrow(ForbiddenException);
+      expect(mangaArchive.ensureForAccount).not.toHaveBeenCalled();
+    });
+
+    it('rescans a changed library file but never a generated CBZ', async () => {
+      const { controller, opdsBookService, scanner, selections } = await makeController({ withSelections: true });
+      selections.prepare.mockRejectedValue(new StaleDeliverySourceException());
+
+      opdsBookService.getBookFiles.mockResolvedValue(built);
+      await expect(controller.download(99, 55, user, makeReply())).rejects.toThrow(StaleDeliverySourceException);
+      expect(scanner.rescanRegisteredFile).not.toHaveBeenCalled();
+
+      opdsBookService.getBookFiles.mockResolvedValue({ ...built, mangaOwnerId: null });
+      await expect(controller.download(99, 55, user, makeReply())).rejects.toThrow(StaleDeliverySourceException);
+      expect(scanner.rescanRegisteredFile).toHaveBeenCalledWith(3, 99, 55, built.absolutePath);
+    });
+
+    it('reads an ordinary file once and never consults the manga archive', async () => {
+      const { controller, opdsBookService, mangaArchive } = await makeController({ withSelections: true });
+      opdsBookService.getBookFiles.mockResolvedValue({ ...built, mangaOwnerId: null });
+
+      await controller.download(99, 55, user, makeReply());
+
+      expect(mangaArchive.ensureForAccount).not.toHaveBeenCalled();
+      expect(opdsBookService.getBookFiles).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('throws NotFoundException when requested download file is unavailable', async () => {

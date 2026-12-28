@@ -6,6 +6,7 @@ import { CommonModule } from '../../common/common.module';
 import { AppSettingsModule } from '../app-settings/app-settings.module';
 import { BookModule } from '../book/book.module';
 import { BookCoverStoreModule } from '../book-cover-store/book-cover-store.module';
+import { MangaModule } from '../manga/manga.module';
 import { ScannerModule } from '../scanner/scanner.module';
 import { UserModule } from '../user/user.module';
 import { UserPreferencesModule } from '../user-preferences/user-preferences.module';
@@ -29,6 +30,7 @@ describe('OpdsModule', () => {
       UserPreferencesModule,
       CommonModule,
       ScannerModule,
+      MangaModule,
     ]);
     expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, OpdsModule)).toEqual([OpdsController, OpdsUserController]);
     expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, OpdsModule)).toEqual([

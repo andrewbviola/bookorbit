@@ -154,6 +154,8 @@ import { BookListingRegistry, type BookListingQuery, type ResolvedBookListing } 
 import { BookRepository } from './book.repository';
 import { ComicMetadataRepository } from '../metadata/comic-metadata.repository';
 import { CustomMetadataService } from '../custom-metadata/custom-metadata.service';
+import { MangaLibraryService } from '../manga/manga-library.service';
+import { MangaArchiveService } from '../manga/manga-archive.service';
 import { BookDetailDto } from './dto/book-detail.dto';
 import type { BulkMetadataField } from './dto/bulk-set-metadata.dto';
 import type { BulkEditFieldsDto } from './dto/bulk-edit-metadata.dto';
@@ -264,12 +266,14 @@ const MAX_DELETION_AUDIT_BOOKS = 25;
 const BOOK_DELETION_CONCURRENCY = 8;
 
 type ExportCandidateFile = {
+  id?: number;
   bookId: number;
   absolutePath: string;
   format: string | null;
   sizeBytes: number | null;
-  sortOrder?: number;
+  sortOrder?: number | null;
   mediaOverlayAvailable: boolean;
+  mangaOwnerId?: number | null;
 };
 
 export type ExportPlan = {
@@ -429,6 +433,8 @@ export class BookService {
     @Optional() private readonly jumpBucketsCache?: JumpBucketsCache,
     @Optional() private readonly userPreferences?: UserPreferencesService,
     @Optional() private readonly listings?: BookListingRegistry,
+    @Optional() private readonly mangaLibrary?: MangaLibraryService,
+    @Optional() private readonly mangaArchive?: MangaArchiveService,
   ) {
     this.appDataPath = this.config.get<string>('storage.appDataPath')!;
   }
@@ -766,7 +772,10 @@ export class BookService {
       return dto.bookIds;
     }
     if (dto.query) {
-      let accessibleLibraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      let accessibleLibraryIds =
+        required !== 'viewer' && this.isSuperuser(user)
+          ? await this.libraryService.findEditableLibraryIds(user)
+          : await this.libraryService.findAccessibleLibraryIds(user);
       const timeZone = this.resolveUserTimeZone(user);
       if (dto.query.libraryId !== undefined) {
         if (!accessibleLibraryIds.includes(dto.query.libraryId)) {
@@ -1897,6 +1906,7 @@ export class BookService {
     mediaOverlayAvailable: boolean;
   }> {
     const file = await this.verifyFileAccess(fileId, user);
+    if (file.mangaOwnerId != null) await this.mangaArchive!.ensure(fileId, user);
     let size: number;
     let mtimeMs: number;
     try {
@@ -4062,7 +4072,13 @@ export class BookService {
 
       const result: ExportPlan['files'] = [];
       for (const file of orderedFiles) {
-        const sizeBytes = await this.resolveExportFileSize(file);
+        if (file.mangaOwnerId != null) {
+          if (file.id == null) {
+            throw new NotFoundException(`File for book ${file.bookId} is missing on disk`);
+          }
+          await this.mangaArchive!.ensure(file.id, user);
+        }
+        const sizeBytes = await this.resolveExportFileSize(file.mangaOwnerId != null ? { ...file, sizeBytes: null } : file);
         projectedBytes += sizeBytes;
         if (projectedBytes > EXPORT_LIMITS.MAX_PROJECTED_BYTES) {
           throw new BadRequestException(`Export exceeds projected size limit of ${EXPORT_LIMITS.MAX_PROJECTED_BYTES} bytes.`);
@@ -4165,6 +4181,7 @@ export class BookService {
     return {
       id: book.books.id,
       libraryId: book.books.libraryId,
+      ...(book.libraries?.mangaOwnerId != null ? { manga: await this.mangaLibrary!.detail(id, user) } : {}),
       libraryReadOnly: book.libraries?.readOnly ?? false,
       libraryName: book.libraries?.name ?? '',
       status: book.books.status,

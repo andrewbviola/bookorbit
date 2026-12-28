@@ -1,4 +1,5 @@
 import type {
+  MangaBook,
   AudiobookChapter,
   AudiobookChapterSource,
   BookFileWriteStatus,
@@ -45,6 +46,7 @@ export class AudioMetadataDto {
 }
 
 export class BookDetailDto {
+  manga?: MangaBook;
   id: number;
   libraryId: number;
   libraryName: string;
