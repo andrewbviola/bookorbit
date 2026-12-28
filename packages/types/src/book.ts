@@ -367,6 +367,7 @@ export type BookFileWriteStatus = {
 };
 
 export type BookDetail = {
+  manga?: import("./manga").MangaBook;
   id: number;
   libraryId: number;
   libraryName: string;

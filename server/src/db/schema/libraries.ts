@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -17,10 +18,13 @@ import {
 } from 'drizzle-orm/pg-core';
 import { FieldPreferenceOverrides, BookMetadataFetchConfigOverride, AddedAtSource, RegexMetadataConfig } from '@bookorbit/types';
 
+import { users } from './auth';
+
 export const libraries = pgTable(
   'libraries',
   {
     id: serial('id').primaryKey(),
+    mangaOwnerId: integer('manga_owner_id').references((): AnyPgColumn => users.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 255 }).notNull(),
     icon: varchar('icon', { length: 100 }),
     displayOrder: integer('display_order').notNull().default(0),
@@ -96,6 +100,9 @@ export const libraries = pgTable(
       .$onUpdateFn(() => new Date()),
   },
   (t) => [
+    uniqueIndex('libraries_manga_owner_uidx')
+      .on(t.mangaOwnerId)
+      .where(sql`${t.mangaOwnerId} is not null`),
     uniqueIndex('libraries_name_lower_uidx').on(sql`lower(${t.name})`),
     check('libraries_display_order_nonnegative_chk', sql`${t.displayOrder} >= 0`),
     check('libraries_organization_mode_chk', sql`${t.organizationMode} in ('book_per_folder', 'book_per_file')`),

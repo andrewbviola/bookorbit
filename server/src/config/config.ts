@@ -44,6 +44,7 @@ export const storageConfig = registerAs('storage', () => {
 
   return {
     appDataPath,
+    mangaCacheBytes: parsePositiveInteger(process.env.MANGA_CACHE_BYTES, 2 * 1024 ** 3),
     bookDockPath: resolve(bookDockPath || join(appDataPath, 'book-dock')),
     libraryBrowseRoot: resolve(libraryBrowseRoot || '/'),
   };
