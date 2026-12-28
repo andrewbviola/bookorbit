@@ -17,7 +17,7 @@ import CustomFieldRosterTable from './components/CustomFieldRosterTable.vue'
 const HEADER_ACTIONS_TARGET = '#settings-header-actions'
 
 const { t } = useI18n()
-const { libraries, fetchLibraries } = useLibraries()
+const { libraries, fetchLibraries } = useLibraries({ sharedOnly: true })
 const {
   fields,
   loading,

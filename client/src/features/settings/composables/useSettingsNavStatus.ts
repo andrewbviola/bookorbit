@@ -10,7 +10,7 @@ import { useScanProgress } from '@/features/scanner/composables/useScanProgress'
  * reuses whatever the rest of the app has already loaded and connected.
  */
 export function useSettingsNavStatus(enabled: Ref<boolean>) {
-  const { libraries, fetchLibraries } = useLibraries()
+  const { libraries, fetchLibraries } = useLibraries({ sharedOnly: true })
   const { subscribeLibrary, isScanning } = useScanProgress()
 
   watch(

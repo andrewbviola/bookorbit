@@ -82,6 +82,9 @@ vi.mock('./composables/useCbz', () => ({
       error: ref(null),
       seriesId: ref(mocks.seriesId),
       isIssue: ref(mocks.isIssue),
+      manga: ref(null),
+      chapterLoading: ref(false),
+      cancelChapterLoad: vi.fn<() => void>(),
       pageUrl: mocks.pageUrl,
       thumbnailUrl: (page: number) => `/thumb/${page}`,
       load: async () => {

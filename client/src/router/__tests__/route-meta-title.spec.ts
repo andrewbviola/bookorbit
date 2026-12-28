@@ -45,6 +45,20 @@ describe('router title metadata', () => {
   })
 })
 
+describe('manga routes', () => {
+  it('gates browsing and setup separately, and keeps demo-restricted accounts out of both', () => {
+    expect(findRoute(routes, 'manga')).toMatchObject({
+      path: '/manga',
+      meta: { requiredPermission: Permission.MangaAccess, forbiddenPermission: Permission.DemoRestricted },
+    })
+    expect(findRoute(routes, 'settings-admin-manga')?.meta).toMatchObject({
+      requiredPermission: Permission.ManageAppSettings,
+      forbiddenPermission: Permission.DemoRestricted,
+      permissionFallback: 'settings-account-profile',
+    })
+  })
+})
+
 describe('router redirects', () => {
   it('protects the notification settings route from direct navigation', () => {
     const route = findRoute(routes, 'settings-notifications')

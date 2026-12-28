@@ -35,7 +35,7 @@ const loading = ref(true)
 const saving = ref(false)
 const settings = ref<BookDockSettings | null>(null)
 
-const { libraries, fetchLibraries } = useLibraries()
+const { libraries, fetchLibraries } = useLibraries({ sharedOnly: true })
 const { admin, filing, refreshDocks, refreshFiling } = useLibraryDocks()
 const route = useRoute()
 

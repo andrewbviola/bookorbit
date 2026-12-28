@@ -62,6 +62,14 @@ describe('useLibraryPermissions', () => {
     expect(useLibraryPermissions().hasLibraryPermission(Permission.LibraryEditMetadata, 7, 'editor')).toBe(true)
   })
 
+  it('keeps personal manga read-only in the library editor even for a superuser', () => {
+    state.superuser = true
+    libraries.value = [{ ...library(9, 'viewer'), personalManga: true }]
+    const { hasLibraryPermission } = useLibraryPermissions()
+    expect(hasLibraryPermission(Permission.LibraryDownload, 9)).toBe(true)
+    expect(hasLibraryPermission(Permission.LibraryEditMetadata, 9, 'editor')).toBe(false)
+  })
+
   it('rechecks a changed role and clears permissions on library reset', () => {
     const { hasLibraryPermission } = useLibraryPermissions()
     expect(hasLibraryPermission(Permission.LibraryEditMetadata, 1, 'editor')).toBe(true)

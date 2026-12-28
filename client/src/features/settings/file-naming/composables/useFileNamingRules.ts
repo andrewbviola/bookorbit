@@ -39,7 +39,7 @@ async function runBounded<T>(items: T[], limit: number, worker: (item: T) => Pro
 
 export function useFileNamingRules() {
   const { t } = useI18n()
-  const { libraries, fetchLibraries } = useLibraries()
+  const { libraries, fetchLibraries } = useLibraries({ sharedOnly: true })
 
   const savedPatterns = ref<Record<string, Draft>>({})
   const draftPatterns = ref<Record<string, Draft>>({})

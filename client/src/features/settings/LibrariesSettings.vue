@@ -40,7 +40,7 @@ if (!hasPermission('manage_libraries')) {
   router.replace({ name: 'settings-appearance-theme' })
 }
 
-const { libraries, fetchLibraries, refreshLibraries } = useLibraries()
+const { libraries, fetchLibraries, refreshLibraries } = useLibraries({ sharedOnly: true })
 const { handleLibraryCreated } = useLibraryCreationRedirect()
 const { subscribeLibrary, getProgress, isScanning, progressMap, isRefreshingCovers } = useScanProgress()
 const { scanLibrary, startScanRequest } = useLibraryScan()

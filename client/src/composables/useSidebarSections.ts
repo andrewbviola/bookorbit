@@ -131,9 +131,9 @@ export function useSidebarSections() {
     collection: () => collections.value,
   }
 
-  // Shared scopes and collections belong to their owner, so their display order is not this user's to persist.
+  // Shared scopes, collections, and personal manga libraries are not reordered through shared endpoints.
   const persistOrder: Record<SidebarListKind, PersistOrder> = {
-    library: orderPersister(() => libraries.value, reorderLibraries),
+    library: orderPersister(() => libraries.value.filter((library) => !library.personalManga), reorderLibraries),
     smartScope: orderPersister(() => smartScopes.value.filter((scope) => scope.isOwner), reorderSmartScopes),
     collection: orderPersister(() => collections.value.filter(canMutateCollection), reorderCollections),
   }

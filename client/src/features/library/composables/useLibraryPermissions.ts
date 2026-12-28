@@ -4,16 +4,19 @@ import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useLibraries } from './useLibraries'
 
 let libraryAccess: ComputedRef<Map<number, AccessLevel | null | undefined>> | undefined
+let personalIds: ComputedRef<Set<number>> | undefined
 let readOnlyIds: ComputedRef<Set<number>> | undefined
 const accessRank: Record<AccessLevel, number> = { viewer: 1, editor: 2, owner: 3 }
 
 export function useLibraryPermissions() {
   const { hasPermission, isSuperuser } = usePermissions()
   const { libraries } = useLibraries()
+  const personal = (personalIds ??= computed(() => new Set(libraries.value.filter((library) => library.personalManga).map((library) => library.id))))
   const access = (libraryAccess ??= computed(() => new Map(libraries.value.map((library) => [library.id, library.accessLevel]))))
 
   function hasLibraryPermission(permission: string, libraryId: number | null | undefined, required: AccessLevel = 'viewer'): boolean {
     if (!hasPermission(permission)) return false
+    if (libraryId != null && personal.value.has(libraryId)) return required === 'viewer'
     if (isSuperuser.value) return true
     if (libraryId == null) return false
     const level = access.value.get(libraryId)

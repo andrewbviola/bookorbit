@@ -35,7 +35,7 @@ import { api } from '@/lib/api'
 const { t } = useI18n()
 
 const { settings, loading, loadFailed, fetchSettings, save } = useRequestAutomation()
-const { libraries, fetchLibraries } = useLibraries()
+const { libraries, fetchLibraries } = useLibraries({ sharedOnly: true })
 const { indexers, adapters, fetchIndexers } = useIndexers()
 const managedIndexers = ref<Array<Pick<IndexerItem, 'id' | 'name' | 'adapterType'>>>([])
 const profileIndexers = computed(() => [...indexers.value, ...managedIndexers.value])

@@ -4,6 +4,7 @@ import { useRoute, type RouteLocationNormalizedLoaded, type RouteLocationRaw } f
 import {
   Activity,
   BarChart3,
+  BookImage,
   BookPlus,
   CalendarDays,
   Compass,
@@ -50,6 +51,8 @@ interface NavContext {
   jobs?: JobsNavState | null
   /** An admin has turned Discover on; its entry stays away otherwise. */
   discoverEnabled?: boolean
+  /** A demo-restricted account never reaches outside catalogs, whatever else it holds. */
+  demoRestricted?: boolean
   /** The server is a public demo: only the entries in PUBLIC_DEMO_NAV_IDS show. */
   publicDemo?: boolean
 }
@@ -298,6 +301,16 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     visible: (context) => context.discoverEnabled === true,
   },
   {
+    id: 'manga',
+    labelKey: 'mangaCatalog.title',
+    icon: BookImage,
+    zone: 'browse',
+    to: { name: 'manga' },
+    isActive: (route) => route.name === 'manga',
+    permission: Permission.MangaAccess,
+    visible: (context) => context.demoRestricted !== true,
+  },
+  {
     id: 'annotations',
     labelKey: 'components.appHeader.annotations',
     icon: Highlighter,
@@ -401,6 +414,7 @@ export function useSidebarNav(getOutstandingRequestTotal: () => number = () => 0
       storyGuidesBuilding: storyGuides.value?.building === true,
       jobs: jobs.value,
       discoverEnabled: discoverEnabled.value,
+      demoRestricted: user.value?.permissions?.includes(Permission.DemoRestricted) === true,
       publicDemo: publicDemo.value,
     }
   })

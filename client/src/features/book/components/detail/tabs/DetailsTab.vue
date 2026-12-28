@@ -1228,6 +1228,10 @@ function handleSendFromMenu() {
   showSendDialog.value = true
 }
 
+function showMangaChapters() {
+  void router.push({ name: 'book-detail', params: { bookId: props.book.id }, query: { tab: 'chapters' } })
+}
+
 function handleOpenResetReadingState() {
   moreMenuOpen.value = false
   mobileMoreMenuOpen.value = false
@@ -1997,6 +2001,17 @@ watch(
           </span>
         </div>
       </div>
+
+      <button
+        v-if="book.manga && hasPermission(Permission.MangaAccess) && !isDemoRestrictedAccount"
+        type="button"
+        class="flex max-w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-start text-sm transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+        @click="showMangaChapters"
+      >
+        <BookOpen class="size-4 shrink-0 text-primary" aria-hidden="true" />
+        <span class="shrink-0 font-medium">{{ t('mangaBook.count', { count: book.manga.chapterCount }) }}</span>
+        <span class="truncate text-muted-foreground">{{ book.manga.sourceName }}</span>
+      </button>
 
       <!-- Genres + Tags -->
       <div v-if="book.genres.length || book.tags.length" class="space-y-1">

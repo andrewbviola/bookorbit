@@ -98,6 +98,16 @@ describe('visibleSettingsNav', () => {
     expect(superuserDemo?.items.map((item) => item.id)).not.toContain('notifications')
   })
 
+  it('offers manga repositories to whoever manages app settings, and never to a demo-restricted account', () => {
+    const ids = (context: SettingsNavContext) => visibleSettingsNav(context).flatMap((group) => group.items.map((item) => item.id))
+    const manager = { ...NOBODY, permissions: [Permission.ManageAppSettings] }
+
+    expect(ids({ ...NOBODY, permissions: [Permission.MangaAccess] })).not.toContain('manga')
+    expect(ids(manager)).toContain('manga')
+    expect(ids({ ...manager, isDemoRestricted: true })).not.toContain('manga')
+    expect(ids({ ...SUPERUSER, isDemoRestricted: true })).not.toContain('manga')
+  })
+
   it('only exposes the metadata pages the permission allows', () => {
     const library = visibleSettingsNav({ ...NOBODY, permissions: ['manage_libraries'] }).find((group) => group.id === 'library')
     const ids = library?.items.map((item) => item.id) ?? []

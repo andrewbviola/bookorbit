@@ -9,6 +9,7 @@ interface Row {
   displayOrder: number
   name: string
   isOwner?: boolean
+  personalManga?: boolean
 }
 
 const mocks = vi.hoisted(() => ({
@@ -164,6 +165,22 @@ describe('useSidebarSections', () => {
     await section('libraries').persistOrder([
       { id: 2, displayOrder: 0 },
       { id: 1, displayOrder: 1 },
+    ])
+
+    expect(mocks.reorderLibraries).toHaveBeenCalledWith([
+      { id: 2, displayOrder: 0 },
+      { id: 1, displayOrder: 1 },
+    ])
+  })
+
+  it('excludes personal manga libraries when persisting library order', async () => {
+    mocks.permissions.add('manage_libraries')
+    libraries.value = [row(1), row(99, { personalManga: true }), row(2)]
+
+    await section('libraries').persistOrder([
+      { id: 2, displayOrder: 0 },
+      { id: 99, displayOrder: 1 },
+      { id: 1, displayOrder: 2 },
     ])
 
     expect(mocks.reorderLibraries).toHaveBeenCalledWith([

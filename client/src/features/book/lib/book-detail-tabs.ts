@@ -12,8 +12,7 @@ export function normalizeBookDetailTab(value: unknown): BookDetailTab {
   return 'details'
 }
 
-/** The Chapters tab has audio files to lay out, or a read-along EPUB whose narration it can list. */
-export function hasChaptersTab(book: Pick<BookDetail, 'files'> | null | undefined): boolean {
+export function hasChaptersTab(book: Pick<BookDetail, 'files' | 'manga'> | null | undefined): boolean {
   if (!book) return false
-  return hasAudioFile(book.files) || hasReadAlongFile(book.files)
+  return !!book.manga || hasAudioFile(book.files) || hasReadAlongFile(book.files)
 }

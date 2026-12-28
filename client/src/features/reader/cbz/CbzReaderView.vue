@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { breakpointsTailwind, useBreakpoints, useLocalStorage, useMediaQuery } from '@vueuse/core'
 import { toast } from 'vue-sonner'
@@ -18,7 +18,10 @@ import {
   PinOff,
   Plus,
   Settings,
+  SkipBack,
+  SkipForward,
   FileText,
+  LoaderCircle,
   StickyNote,
 } from '@lucide/vue'
 import { useVisibility } from '../shared/composables/useVisibility'
@@ -29,13 +32,16 @@ import { useSeriesNextBook } from '../shared/composables/useSeriesNextBook'
 import { useCbzSettings } from './composables/useCbzSettings'
 import { useReaderSettings } from '../shared/composables/useReaderSettings'
 import { useFullscreen } from '../shared/composables/useFullscreen'
-import type { CbxReaderSettings } from '@bookorbit/types'
+import type { CbxReaderSettings, MangaReaderChapter } from '@bookorbit/types'
 import { DEFAULT_WIDE_PAGE_RATIO_THRESHOLD, createCbzSpreadLayout } from './lib/spread-layout'
+import { formatMangaCfi, mangaChapterLabel, mangaPageNumber, mangaPercentage, parsePositiveIntQuery, savedPageInChapter } from './lib/manga-position'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import ReaderSettingsSheet from '@/features/reader/shared/components/ReaderSettingsSheet.vue'
 import CbzSettingsPanel from './components/CbzSettingsPanel.vue'
 import NextIssueCard from './components/NextIssueCard.vue'
+import ChapterPicker from './components/ChapterPicker.vue'
+import ChapterEndCard from './components/ChapterEndCard.vue'
 import DjvuTextSheet from '../djvu/DjvuTextSheet.vue'
 import ReaderBottomSheet, { type ReaderSheetSnap } from '../shared/components/ReaderBottomSheet.vue'
 import ComicNotesPanel from './components/ComicNotesPanel.vue'
@@ -47,6 +53,11 @@ const TWO_PAGE_BREAKPOINT = 900
 // A page turn that only just landed on the last page must not carry through into the next book:
 // wheel bursts and held keys arrive in quick succession, so the crossing needs a deliberate turn.
 const AUTO_ADVANCE_ARM_DELAY_MS = 500
+// Wheel events closer together than this are one gesture, such as a trackpad coasting to a stop.
+const WHEEL_GESTURE_GAP_MS = 200
+const STRIP_PULL_DISTANCE = 80
+const CHAPTER_PREFETCH_PAGES = 4
+const CHAPTER_NOTICE_MS = 2000
 const MIN_ZOOM_SCALE = 0.5
 const MAX_ZOOM_SCALE = 3
 const ZOOM_STEP = 0.25
@@ -72,11 +83,23 @@ const { onActivity, elapsedMinutes } = useReadingSession(
   { trackingEnabled },
 )
 const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled })
-const { pageCount, bookTitle, seriesId, isIssue, loading, error, pageUrl, thumbnailUrl, load } = useCbz(
-  props.fileId,
-  props.bookId,
-  props.source ?? 'cbz',
-)
+const {
+  pageCount,
+  bookTitle,
+  seriesId,
+  isIssue,
+  loading,
+  error,
+  manga,
+  chapterLoading,
+  pageUrl,
+  thumbnailUrl,
+  load,
+  loadChapter,
+  cancelChapterLoad,
+  showChapter,
+  prefetchChapter,
+} = useCbz(props.fileId, props.bookId, props.source ?? 'cbz')
 const {
   fitMode,
   viewMode,
@@ -116,11 +139,17 @@ function openPageText() {
 function onTextOpenChange(open: boolean) {
   showPageText.value = open
 }
-function onImageError() {
+function onImageError(event: Event) {
+  if (isFromAnotherChapter(event.target)) return
   imageError.value = true
 }
+/** Whether an image belongs to a chapter since left, which can still load or fail after the next one opens. */
+function isFromAnotherChapter(image: EventTarget | null) {
+  if (!manga.value || !(image instanceof HTMLImageElement)) return false
+  return new URL(image.src, window.location.href).searchParams.get('chapterId') !== String(manga.value.id)
+}
 async function retryImages() {
-  await load()
+  await load(manga.value?.id)
   if (disposed || error.value || pageCount.value <= 0) return
   currentPage.value = Math.min(currentPage.value, pageCount.value - 1)
   imageError.value = false
@@ -134,6 +163,7 @@ function onPaginatedLoad(event: Event) {
   if (image instanceof HTMLImageElement) onPaginatedImageLoad(Number(image.dataset.page), event)
 }
 const showSettings = ref(false)
+const showChapters = ref(false)
 const scrollContainer = ref<HTMLElement | null>(null)
 const paginatedViewport = ref<HTMLElement | null>(null)
 const viewportWidth = ref(0)
@@ -249,8 +279,8 @@ function onControlsBlur(event: FocusEvent) {
   const next = event.relatedTarget
   if (!(next instanceof HTMLElement && next.closest('[data-reader-controls]'))) controlsFocused.value = false
 }
-watch([showSettings, showPageText, controlsFocused, notesHoldControls], ([settings, text, focused, notes]) => {
-  setVisibilityLock(settings || text || focused || notes)
+watch([showSettings, showPageText, controlsFocused, notesHoldControls, showChapters], ([settings, text, focused, notes, chapters]) => {
+  setVisibilityLock(settings || text || focused || notes || chapters)
   // The floating notes panel sits between the two bars, so it holds both on screen.
   if (focused || notes) footerVisible.value = true
 })
@@ -310,16 +340,28 @@ function applySettings(s: CbxReaderSettings) {
   autoAdvance.value = s.autoAdvance
 }
 
+/**
+ * Manga reads right to left until this book is told otherwise. The comic defaults cannot say so:
+ * they are saved whole, so their left to right is there whether or not anyone chose it.
+ */
+function savedViewSettings(): CbxReaderSettings {
+  const saved = bookSettings.effective.value as CbxReaderSettings
+  if (!manga.value) return saved
+  const chosen = bookSettings.bookDelta.value as Partial<CbxReaderSettings> | null
+  return { ...saved, direction: chosen?.direction ?? 'rtl' }
+}
+
 function resetBookViewSettings() {
   bookSettings.resetBookSettings()
-  applySettings(bookSettings.effective.value as CbxReaderSettings)
+  applySettings(savedViewSettings())
   if (scrollMode.value === 'paginated' && isTwoPageEffective.value) {
     currentPage.value = spreadLayout.value.anchorForPage(currentPage.value)
   }
 }
 
 // ── Layout engine ──────────────────────────────────────────────────────────────
-const notesAvailable = computed(() => !loading.value && error.value === null && pageCount.value > 0)
+// Notes are kept by page of the file, and a chapter's place in a manga is not always known.
+const notesAvailable = computed(() => !loading.value && error.value === null && pageCount.value > 0 && !manga.value)
 const notesPanelOpen = computed(() => notesOpen.value && notesAvailable.value)
 const notesInset = computed(() => (notesPanelOpen.value && notesLayout.value === 'dock' ? NOTES_DOCK_WIDTH : 0))
 // The width the pages are laid out in: the window, less the docked notes panel.
@@ -365,6 +407,11 @@ const pageLabel = computed(() => {
   }
   return `${start + 1} / ${pageCount.value}`
 })
+
+const chapterLabel = computed(() => (manga.value ? mangaChapterLabel(t, manga.value) : ''))
+const positionLabel = computed(() =>
+  manga.value ? t('reader.cbz.chapters.position', { page: pageLabel.value, chapter: chapterLabel.value }) : pageLabel.value,
+)
 
 const fullscreenLabel = computed(() => (isFullscreen.value ? 'Exit fullscreen' : 'Enter fullscreen'))
 const zoomPercent = computed(() => Math.round(zoomScale.value * 100))
@@ -424,6 +471,7 @@ const stripVirtualizer = useVirtualizer(
     const width = stripViewportWidth.value
     const scale = zoomScale.value
     const ratios = pageRatios.value
+    const chapterId = manga.value?.id
 
     return {
       count: mode === 'paginated' ? 0 : pageCount.value,
@@ -438,7 +486,8 @@ const stripVirtualizer = useVirtualizer(
       paddingStart: stripPadding.value,
       paddingEnd: stripPadding.value,
       overscan: 2,
-      getItemKey: (index: number) => index,
+      // Measured heights are remembered by key, so each chapter needs keys of its own.
+      getItemKey: (index: number) => (chapterId === undefined ? index : `${chapterId}:${index}`),
     }
   }),
 )
@@ -496,6 +545,10 @@ const canGoNext = computed(() => {
   if (isTwoPageEffective.value) return spreadLayout.value.nextAnchor(currentPage.value) !== currentPage.value
   return currentPage.value < pageCount.value - 1
 })
+
+// Turning past either end of a chapter carries on into the one beside it.
+const canTurnBack = computed(() => canGoPrev.value || manga.value?.previousChapterId != null)
+const canTurnForward = computed(() => canGoNext.value || manga.value?.nextChapterId != null)
 
 const visiblePages = computed<number[]>(() => {
   if (pageCount.value <= 0) return []
@@ -562,14 +615,16 @@ function loadMoreNotes() {
   void loadMoreComicNotes()
 }
 
-watch(renderKey, () => {
+function resetImageLoads() {
   imageError.value = false
   const spread = currentSpread.value
   const expected = spread?.pages.length ?? 0
   pendingImageLoads.value = expected
   loadedImageCount.value = 0
   currentImageLoaded.value = expected === 0
-})
+}
+
+watch(renderKey, resetImageLoads)
 
 // ── Preloading ─────────────────────────────────────────────────────────────────
 const preloadCache = new Map<number, HTMLImageElement>()
@@ -614,11 +669,19 @@ function schedulePreload(anchorPage: number) {
   for (const [page] of preloadCache) {
     if (Math.abs(page - anchorPage) > 12) preloadCache.delete(page)
   }
+
+  const nextChapterId = manga.value?.nextChapterId
+  if (nextChapterId != null && pageCount.value - anchorPage <= CHAPTER_PREFETCH_PAGES) prefetchChapter(nextChapterId)
+}
+
+function clearPreloads() {
+  for (const image of preloadCache.values()) image.onload = null
+  preloadCache.clear()
 }
 
 function onPaginatedImageLoad(pageIndex: number, e: Event) {
   const target = e.target
-  if (!(target instanceof HTMLImageElement)) return
+  if (!(target instanceof HTMLImageElement) || isFromAnotherChapter(target)) return
   setPageRatio(pageIndex, target.naturalWidth, target.naturalHeight)
 
   loadedImageCount.value += 1
@@ -629,7 +692,7 @@ function onPaginatedImageLoad(pageIndex: number, e: Event) {
 
 function onStripImageLoad(pageIndex: number, e: Event) {
   const target = e.target
-  if (!(target instanceof HTMLImageElement)) return
+  if (!(target instanceof HTMLImageElement) || isFromAnotherChapter(target)) return
   setPageRatio(pageIndex, target.naturalWidth, target.naturalHeight)
 }
 
@@ -637,7 +700,9 @@ function onStripImageLoad(pageIndex: number, e: Event) {
 // Peeking is a look inside one book, so it never crosses into another.
 const seriesFlowEnabled = computed(() => !props.peekMode)
 const isAtLastPage = computed(() => pageCount.value > 0 && !canGoNext.value)
-const showNextBookCard = computed(() => seriesFlowEnabled.value && nextBook.value !== null && !loading.value && error.value === null)
+const showNextBookCard = computed(
+  () => seriesFlowEnabled.value && nextBook.value !== null && !loading.value && error.value === null && manga.value?.nextChapterId == null,
+)
 const showNextBookOverlay = computed(() => showNextBookCard.value && scrollMode.value === 'paginated' && isAtLastPage.value)
 const canAutoAdvance = computed(() => autoAdvance.value && showNextBookCard.value && scrollMode.value === 'paginated')
 
@@ -668,9 +733,136 @@ async function openNextBook() {
   }
 }
 
+// ── Manga chapters ─────────────────────────────────────────────────────────────
+type ChapterLanding = 'first' | 'last'
+
+const chapterNotice = ref('')
+let chapterNoticeTimer: ReturnType<typeof setTimeout> | null = null
+let pageShownAt = 0
+let stripEndReachedAt = 0
+
+watch([currentPage, manga], () => {
+  pageShownAt = Date.now()
+})
+
+function showChapterNotice(text: string) {
+  if (chapterNoticeTimer) clearTimeout(chapterNoticeTimer)
+  chapterNotice.value = text
+  chapterNoticeTimer = setTimeout(() => {
+    chapterNoticeTimer = null
+    chapterNotice.value = ''
+  }, CHAPTER_NOTICE_MS)
+}
+
+async function openChapter(chapterId: number, landing: ChapterLanding = 'first') {
+  let chapter: MangaReaderChapter | null
+  try {
+    chapter = await loadChapter(chapterId)
+  } catch {
+    toast.error(t('reader.cbz.chapters.openFailed'))
+    return
+  }
+  if (!chapter || disposed) return
+  await enterChapter(chapter, landing)
+}
+
+// Everything up to the first await runs in one step, so the old page number is never drawn, or
+// saved, against the new chapter.
+async function enterChapter(chapter: MangaReaderChapter, landing: ChapterLanding) {
+  showChapter(chapter)
+  clearPreloads()
+  pageRatios.value = []
+  pageDimensions.value = []
+  stripEndReachedAt = 0
+  currentPage.value = landing === 'last' ? spreadLayout.value.anchorForPage(chapter.pageCount - 1) : 0
+  imageGeneration.value++
+  resetImageLoads()
+  schedulePreload(currentPage.value)
+  scheduleProgressSave(currentPage.value)
+  onActivity()
+  showChapterNotice(chapterLabel.value)
+  keepChapterInUrl(chapter.id)
+
+  if (scrollMode.value === 'paginated') return
+  stripImagesReady.value = false
+  await scrollContinuousToPage(currentPage.value, true)
+  if (manga.value?.id === chapter.id) stripImagesReady.value = true
+}
+
+/** A reload comes back to the chapter on screen rather than the one first linked to. */
+function keepChapterInUrl(chapterId: number) {
+  const query: LocationQueryRaw = { ...route.query, chapterId: String(chapterId) }
+  delete query.page
+  void router.replace({ name: 'reader', params: route.params, query })
+}
+
+function openPreviousChapter() {
+  const chapterId = manga.value?.previousChapterId
+  if (chapterId != null) void openChapter(chapterId)
+}
+
+function openNextChapter() {
+  const chapterId = manga.value?.nextChapterId
+  if (chapterId != null) void openChapter(chapterId)
+}
+
+/** Carries a page turn into the chapter beside this one, once the page it leaves has been on screen a moment. */
+function turnToChapter(chapterId: number, landing: ChapterLanding) {
+  if (chapterLoading.value || Date.now() - pageShownAt < AUTO_ADVANCE_ARM_DELAY_MS) return
+  void openChapter(chapterId, landing)
+}
+
+function onChaptersOpenChange(open: boolean) {
+  showChapters.value = open
+}
+
+function pickChapter(chapterId: number) {
+  showChapters.value = false
+  if (chapterId === manga.value?.id) cancelChapterLoad()
+  else void openChapter(chapterId)
+}
+
+function isStripAtEnd(): boolean {
+  const strip = scrollContainer.value
+  return strip !== null && strip.scrollTop + strip.clientHeight >= strip.scrollHeight - 2
+}
+
+function trackStripEnd(): boolean {
+  const atEnd = isStripAtEnd()
+  if (!atEnd) stripEndReachedAt = 0
+  else if (stripEndReachedAt === 0) stripEndReachedAt = Date.now()
+  return atEnd
+}
+
+/** Whether the strip came to rest at its end a moment ago, so a further pull means the next chapter. */
+function isStripEndSettled(): boolean {
+  return trackStripEnd() && Date.now() - stripEndReachedAt >= AUTO_ADVANCE_ARM_DELAY_MS
+}
+
+function pullPastStripEnd() {
+  if (chapterLoading.value) return
+  if (manga.value?.nextChapterId != null) openNextChapter()
+  else finishManga()
+}
+
+let stripPullStartY: number | null = null
+
+function onStripTouchStart(e: TouchEvent) {
+  const touch = e.touches.length === 1 ? e.touches[0] : undefined
+  stripPullStartY = touch && manga.value && isStripEndSettled() ? touch.clientY : null
+}
+
+function onStripTouchEnd(e: TouchEvent) {
+  const touch = e.changedTouches[0]
+  if (stripPullStartY !== null && touch && stripPullStartY - touch.clientY >= STRIP_PULL_DISTANCE) pullPastStripEnd()
+  stripPullStartY = null
+}
+
 // ── Navigation ─────────────────────────────────────────────────────────────────
 function goToPage(n: number) {
   if (pageCount.value <= 0) return
+  // Reading on in this chapter overtakes a chapter still being fetched.
+  cancelChapterLoad()
 
   const clamped = Math.max(0, Math.min(n, pageCount.value - 1))
   const target = isTwoPageEffective.value ? spreadLayout.value.anchorForPage(clamped) : clamped
@@ -687,7 +879,9 @@ function goToPage(n: number) {
 function nextPage() {
   if (pageCount.value <= 0) return
   if (!canGoNext.value) {
-    if (shouldAutoAdvance()) void openNextBook()
+    if (manga.value?.nextChapterId != null) turnToChapter(manga.value.nextChapterId, 'first')
+    else if (shouldAutoAdvance()) void openNextBook()
+    else if (manga.value) finishManga()
     return
   }
   if (isTwoPageEffective.value) {
@@ -697,8 +891,19 @@ function nextPage() {
   goToPage(currentPage.value + 1)
 }
 
+/** Turning past the last page of the last chapter, which counts as read even if it was opened there. */
+function finishManga() {
+  showChapterNotice(t('reader.cbz.chapters.noMore'))
+  settledPosition = null
+  scheduleProgressSave(currentPage.value)
+}
+
 function prevPage() {
   if (pageCount.value <= 0) return
+  if (!canGoPrev.value && manga.value) {
+    if (manga.value.previousChapterId !== null) turnToChapter(manga.value.previousChapterId, 'last')
+    return
+  }
   if (isTwoPageEffective.value) {
     goToPage(spreadLayout.value.prevAnchor(currentPage.value))
     return
@@ -786,7 +991,17 @@ function zoomOut() {
   setZoomScale(zoomScale.value - ZOOM_STEP)
 }
 
+let lastWheelAt = 0
+
+function startsWheelGesture(): boolean {
+  const now = Date.now()
+  const starts = now - lastWheelAt >= WHEEL_GESTURE_GAP_MS
+  lastWheelAt = now
+  return starts
+}
+
 function onWheel(e: WheelEvent) {
+  const newGesture = startsWheelGesture()
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault()
     const focalPoint = { clientX: e.clientX, clientY: e.clientY }
@@ -795,9 +1010,14 @@ function onWheel(e: WheelEvent) {
     return
   }
 
-  if (scrollMode.value !== 'paginated') return
+  if (scrollMode.value !== 'paginated') {
+    if (manga.value && e.deltaY > 0 && isStripEndSettled() && newGesture) pullPastStripEnd()
+    return
+  }
   if (zoomScale.value > 1) return
   e.preventDefault()
+  const leavesChapter = e.deltaY > 0 ? !canGoNext.value : !canGoPrev.value
+  if (manga.value && leavesChapter && !newGesture) return
   if (e.deltaY > 0) nextPage()
   else if (e.deltaY < 0) prevPage()
 }
@@ -808,6 +1028,10 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.defaultPrevented || showPageText.value) return
   if (showSettings.value) {
     if (e.key === 'Escape') showSettings.value = false
+    return
+  }
+  if (showChapters.value) {
+    if (e.key === 'Escape') showChapters.value = false
     return
   }
   if (noteDialog.value) return
@@ -872,6 +1096,11 @@ let stripScrollFrame: number | null = null
 function syncCurrentPageFromScroll() {
   stripScrollFrame = null
   if (restoringContinuousPosition || !scrollContainer.value) return
+  // The card after the last page can leave a short one never filling most of the screen.
+  if (manga.value && trackStripEnd()) {
+    currentPage.value = pageCount.value - 1
+    return
+  }
 
   const viewportStart = scrollContainer.value.scrollTop
   const viewportEnd = viewportStart + scrollContainer.value.clientHeight
@@ -943,12 +1172,38 @@ const sliderTicks = computed(() => {
 // ── Progress save ──────────────────────────────────────────────────────────────
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let progressSavePending = false
+/** The manga position last opened at or saved, which needs no saving until the reader moves off it. */
+let settledPosition: string | null = null
+
+function recordPosition(page: number) {
+  const chapter = manga.value
+  if (!chapter) {
+    progress.pageNumber.value = page + 1
+    progress.percentage.value = progressPercent.value
+    return
+  }
+  settledPosition = formatMangaCfi({ chapterId: chapter.id, page: page + 1 })
+  progress.cfi.value = settledPosition
+  progress.pageNumber.value = mangaPageNumber(chapter, page + 1)
+  progress.percentage.value = mangaPercentage(chapter, progressPageIndex.value + 1)
+}
 
 async function savePageProgress(page: number) {
-  progress.pageNumber.value = page + 1
-  progress.percentage.value = progressPercent.value
+  recordPosition(page)
   progressSavePending = false
   await progress.save()
+}
+
+function scheduleProgressSave(page: number) {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  progressSavePending = false
+  if (manga.value && formatMangaCfi({ chapterId: manga.value.id, page: page + 1 }) === settledPosition) return
+  progressSavePending = true
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    void savePageProgress(page)
+  }, 2000)
 }
 
 async function flushPendingProgress() {
@@ -965,13 +1220,7 @@ watch(currentPage, (page) => {
   onActivity()
 
   if (!readerReady || restoringContinuousPosition) return
-
-  if (saveTimer) clearTimeout(saveTimer)
-  progressSavePending = true
-  saveTimer = setTimeout(() => {
-    saveTimer = null
-    void savePageProgress(page)
-  }, 2000)
+  scheduleProgressSave(page)
 })
 
 function onResize() {
@@ -984,8 +1233,7 @@ async function startTrackedReading() {
   delete query.mode
   await router.replace({ name: 'reader', params: route.params, query })
   await nextTick()
-  progress.pageNumber.value = progressPageIndex.value + 1
-  progress.percentage.value = progressPercent.value
+  recordPosition(manga.value ? currentPage.value : progressPageIndex.value)
   await progress.save()
   onActivity()
 }
@@ -1010,13 +1258,20 @@ async function initializeReader() {
     await bookSettings.load()
     if (disposed) return
 
-    applySettings(bookSettings.effective.value as CbxReaderSettings)
+    applySettings(savedViewSettings())
 
-    await load()
+    const linkedChapterId = parsePositiveIntQuery(route.query.chapterId)
+    await load(linkedChapterId)
     if (disposed || error.value || pageCount.value <= 0) return
     const linkedPage = parseDeepLinkPage()
     const saved = progress.pageNumber.value
-    if (linkedPage !== null) {
+    if (manga.value) {
+      applySettings(savedViewSettings())
+      currentPage.value =
+        linkedChapterId !== null && linkedPage !== null
+          ? Math.min(linkedPage, pageCount.value) - 1
+          : savedPageInChapter(manga.value, { cfi: progress.cfi.value, pageNumber: saved })
+    } else if (linkedPage !== null) {
       currentPage.value = Math.min(linkedPage - 1, pageCount.value - 1)
     } else if (saved && saved > 1) {
       currentPage.value = Math.min(saved - 1, pageCount.value - 1)
@@ -1030,7 +1285,8 @@ async function initializeReader() {
     }
 
     if (seriesFlowEnabled.value) void loadNextBook(seriesId.value, props.bookId, isIssue.value ? null : 'cbx')
-    void loadComicNotes()
+    if (manga.value) settledPosition = formatMangaCfi({ chapterId: manga.value.id, page: currentPage.value + 1 })
+    else void loadComicNotes()
 
     readerReady = true
     if (scrollMode.value !== 'paginated') {
@@ -1052,6 +1308,7 @@ onMounted(() => {
 })
 
 onBeforeRouteLeave(async () => {
+  cancelChapterLoad()
   await flushPendingProgress()
 })
 
@@ -1059,8 +1316,7 @@ onBeforeRouteLeave(async () => {
 // runs first and would otherwise miss a page turn still inside the save debounce.
 onBeforeUnmount(() => {
   disposed = true
-  for (const image of preloadCache.values()) image.onload = null
-  preloadCache.clear()
+  clearPreloads()
   void flushPendingProgress()
 })
 
@@ -1068,6 +1324,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('keydown', onKeyDown)
   if (stripScrollFrame !== null) cancelAnimationFrame(stripScrollFrame)
+  if (chapterNoticeTimer) clearTimeout(chapterNoticeTimer)
 })
 </script>
 
@@ -1093,7 +1350,7 @@ onUnmounted(() => {
         </button>
         <div class="flex-1 min-w-0 flex flex-col justify-center px-2">
           <span v-if="bookTitle" class="text-sm font-serif text-foreground truncate leading-tight">{{ bookTitle }}</span>
-          <span class="text-xs text-muted-foreground tabular-nums">{{ pageLabel }}</span>
+          <span class="truncate text-xs text-muted-foreground tabular-nums">{{ positionLabel }}</span>
         </div>
         <div v-if="props.peekMode" class="flex h-7 items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 text-primary">
           <span class="hidden text-[11px] font-medium sm:inline">{{ t('reader.peek.badge') }}</span>
@@ -1133,7 +1390,16 @@ onUnmounted(() => {
             <TooltipContent>{{ t('reader.cbz.zoomIn') }}</TooltipContent>
           </Tooltip>
         </div>
-        <Tooltip>
+        <ChapterPicker
+          v-if="manga"
+          :book-id="props.bookId"
+          :current-chapter="manga"
+          :open="showChapters"
+          :compact="isCompact"
+          @update:open="onChaptersOpenChange"
+          @select="pickChapter"
+        />
+        <Tooltip v-else>
           <TooltipTrigger as-child>
             <button
               ref="notesToggle"
@@ -1316,7 +1582,16 @@ onUnmounted(() => {
     </div>
 
     <!-- ── Infinite / long-strip view ─────────────────────────────────────── -->
-    <div v-else ref="scrollContainer" class="absolute inset-0 overflow-auto" :style="dockInsetStyle" @scroll.passive="onStripScroll" @wheel="onWheel">
+    <div
+      v-else
+      ref="scrollContainer"
+      class="absolute inset-0 overflow-auto"
+      :style="dockInsetStyle"
+      @scroll.passive="onStripScroll"
+      @wheel="onWheel"
+      @touchstart.passive="onStripTouchStart"
+      @touchend.passive="onStripTouchEnd"
+    >
       <div class="relative w-full" :style="{ height: `${virtualStripSize}px` }">
         <div
           v-for="page in renderedStripPages"
@@ -1341,6 +1616,9 @@ onUnmounted(() => {
           />
         </div>
       </div>
+      <div v-if="manga && stripImagesReady" class="flex justify-center px-3 pt-10 pb-20">
+        <ChapterEndCard :chapter="manga" :opening="chapterLoading" @open="openNextChapter" />
+      </div>
       <div v-if="showNextBookCard && nextBook" class="flex justify-center px-3 py-10">
         <NextIssueCard :next-book="nextBook" @open="openNextBook" />
       </div>
@@ -1355,6 +1633,25 @@ onUnmounted(() => {
       <NextIssueCard :next-book="nextBook" :auto-advance="canAutoAdvance" @open="openNextBook" />
     </div>
 
+    <!-- ── Chapter notice ──────────────────────────────────────────────────── -->
+    <div v-if="manga" class="pointer-events-none absolute inset-x-0 top-16 z-40 flex justify-center px-3" :style="dockInsetStyle" role="status">
+      <Transition
+        enter-active-class="transition-opacity duration-150"
+        enter-from-class="opacity-0"
+        leave-active-class="transition-opacity duration-300"
+        leave-to-class="opacity-0"
+      >
+        <p
+          v-if="chapterLoading || chapterNotice"
+          class="flex max-w-md min-w-0 items-center gap-2 rounded-full border border-border bg-background/95 px-4 py-2 text-sm font-medium text-foreground shadow-lg backdrop-blur-md"
+          data-testid="chapter-notice"
+        >
+          <LoaderCircle v-if="chapterLoading" :size="15" class="shrink-0 animate-spin" aria-hidden="true" />
+          <span class="truncate">{{ chapterLoading ? t('reader.cbz.chapters.opening') : chapterNotice }}</span>
+        </p>
+      </Transition>
+    </div>
+
     <!-- ── Footer ──────────────────────────────────────────────────────────── -->
     <div
       data-reader-controls
@@ -1365,6 +1662,17 @@ onUnmounted(() => {
       :style="dockInsetStyle"
     >
       <div class="h-12 sm:h-14 flex items-center gap-1.5 px-2 sm:gap-3 sm:px-4 bg-background/90 backdrop-blur-md border-t border-border">
+        <button
+          v-if="manga"
+          type="button"
+          class="viewer-btn focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+          :disabled="manga.previousChapterId === null"
+          :aria-label="t('reader.cbz.chapters.previous')"
+          :title="t('reader.cbz.chapters.previous')"
+          @click="openPreviousChapter"
+        >
+          <SkipBack :size="15" />
+        </button>
         <div class="hidden sm:block">
           <Tooltip>
             <TooltipTrigger as-child>
@@ -1381,7 +1689,7 @@ onUnmounted(() => {
         </div>
         <button
           class="viewer-btn focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
-          :disabled="!canGoPrev"
+          :disabled="!canTurnBack"
           :aria-label="t('reader.pageImages.previousPage')"
           @click="prevPage"
         >
@@ -1411,7 +1719,7 @@ onUnmounted(() => {
 
         <button
           class="viewer-btn focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
-          :disabled="!canGoNext"
+          :disabled="!canTurnForward"
           :aria-label="t('reader.pageImages.nextPage')"
           @click="nextPage"
         >
@@ -1431,6 +1739,17 @@ onUnmounted(() => {
             <TooltipContent>{{ t('reader.cbz.lastPage') }}</TooltipContent>
           </Tooltip>
         </div>
+        <button
+          v-if="manga"
+          type="button"
+          class="viewer-btn focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+          :disabled="manga.nextChapterId === null"
+          :aria-label="t('reader.cbz.chapters.next')"
+          :title="t('reader.cbz.chapters.next')"
+          @click="openNextChapter"
+        >
+          <SkipForward :size="15" />
+        </button>
       </div>
     </div>
 

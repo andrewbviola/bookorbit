@@ -24,6 +24,8 @@ import { prefetchPdfReader } from '@/features/reader/pdf-v4/prefetch-pdf-reader'
 
 const loadReadingLogTab = () => import('@/features/book/components/detail/tabs/ReadingLogTab.vue')
 const loadHighlightsTab = () => import('@/features/book/components/detail/tabs/HighlightsTab.vue')
+const loadMangaTab = () => import('@/features/manga/components/MangaChaptersTab.vue')
+const MangaChaptersTab = defineAsyncComponent(loadMangaTab)
 const loadChaptersTab = () => import('@/features/book/components/detail/tabs/ChaptersTab.vue')
 const ReadingLogTab = defineAsyncComponent(loadReadingLogTab)
 const HighlightsTab = defineAsyncComponent(loadHighlightsTab)
@@ -66,7 +68,7 @@ const parentLibrary = computed(() =>
 )
 const hasChapters = computed(() => hasChaptersTab(detail.value))
 
-// A chapters link to a book without audio or read-along narration (or one whose audio was removed) lands on the details.
+// A stale chapters link should still open the book.
 watch([tab, detail], ([current, book]) => {
   if (current === 'chapters' && book && book.id === bookId.value && !hasChapters.value) {
     void router.replace({ name: 'book-detail', params: { bookId: book.id }, query: { ...route.query, tab: 'details' } })
@@ -178,7 +180,8 @@ onMounted(() => {
   const warm = () => {
     void loadReadingLogTab()
     void loadHighlightsTab()
-    if (hasChapters.value) void loadChaptersTab()
+    if (detail.value?.manga) void loadMangaTab()
+    else if (hasChapters.value) void loadChaptersTab()
   }
   if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 2000 })
   else setTimeout(warm, 500)
@@ -245,6 +248,13 @@ function onChaptersChanged() {
             @cover-changed="onCoverChanged"
           />
           <FilesTab v-else-if="tab === 'files'" :book="detail" @refetch="fetch(detail.id)" />
+          <MangaChaptersTab
+            v-else-if="tab === 'chapters' && detail.manga"
+            :key="detail.id"
+            :manga="detail.manga"
+            :title="detail.title"
+            @changed="onChaptersChanged"
+          />
           <ChaptersTab v-else-if="tab === 'chapters' && hasChapters" :book="detail" @changed="onChaptersChanged" />
           <ReadingLogTab v-else-if="tab === 'reading-log'" :book="detail" @saved="onMetadataSaved" @refetch="handleBookRefetch" />
           <HighlightsTab v-else-if="tab === 'highlights' && annotationId === undefined" :book="detail" />

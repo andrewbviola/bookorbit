@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from '@/lib/api'
 import { createCoalescedFetch, createRequestGeneration } from '@/lib/async'
 import type { Library } from '@bookorbit/types'
@@ -38,7 +38,9 @@ export function resetLibraries(): void {
   loadLibraries.clear()
 }
 
-export function useLibraries() {
+const sharedLibraries = computed(() => libraries.value.filter((library) => !library.personalManga))
+
+export function useLibraries({ sharedOnly = false } = {}) {
   async function fetchLibraries(): Promise<void> {
     if (loaded.value) return
     return refreshLibraries()
@@ -57,5 +59,5 @@ export function useLibraries() {
     if (!res.ok) throw new Error('Failed to reorder libraries')
   }
 
-  return { libraries, loading, loaded, error, fetchLibraries, refreshLibraries, reorderLibraries }
+  return { libraries: sharedOnly ? sharedLibraries : libraries, loading, loaded, error, fetchLibraries, refreshLibraries, reorderLibraries }
 }

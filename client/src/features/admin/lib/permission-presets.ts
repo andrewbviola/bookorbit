@@ -22,6 +22,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       Permission.LibraryGenerateReadAloud,
       Permission.LibraryGenerateStoryGuide,
       Permission.DiscoverExternal,
+      Permission.MangaAccess,
     ],
     manage: [Permission.LibraryDeleteBooks, Permission.LibraryMergeBooks],
   },
@@ -81,9 +82,10 @@ export function isRestrictionPermission(permissionName: string): boolean {
 }
 
 /**
- * What an ordinary reader gets. Deliberately no request capability: whether people may ask for
- * books at all is an instance-level decision an operator makes once, so it belongs on the role
- * they choose rather than on the button that fills the form in for them.
+ * What an ordinary reader gets. Deliberately no request capability and no manga sources: whether
+ * people may ask for books, or browse catalogs outside the library, is an instance-level decision
+ * an operator makes once, so it belongs on the role they choose rather than on the button that
+ * fills the form in for them.
  */
 const STANDARD_PRESET: Permission[] = [
   Permission.LibraryDownload,

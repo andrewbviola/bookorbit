@@ -48,7 +48,7 @@ function draftKey(id: FieldRuleScopeId): string {
  */
 export function useFieldRuleScopes() {
   const { t } = useI18n()
-  const { libraries, fetchLibraries } = useLibraries()
+  const { libraries, fetchLibraries } = useLibraries({ sharedOnly: true })
   const prefs = useMetadataPreferences()
 
   const activeScopeId = ref<FieldRuleScopeId>(GLOBAL_SCOPE)

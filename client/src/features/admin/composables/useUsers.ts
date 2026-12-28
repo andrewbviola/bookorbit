@@ -104,7 +104,8 @@ export function useUsers() {
       if (!librariesRes.ok || !defaultAccessRes.ok) throw new Error('load')
 
       const librariesData = await librariesRes.json()
-      libraries.value = librariesData.libraries ?? librariesData.items ?? librariesData
+      const allLibraries: Library[] = librariesData.libraries ?? librariesData.items ?? librariesData
+      libraries.value = allLibraries.filter((library) => !library.personalManga)
 
       const defaultAccess = (await defaultAccessRes.json()) as DefaultLibraryAccessConfig
       defaultLibraryIds.value = new Set(defaultAccess.libraryIds ?? [])

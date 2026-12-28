@@ -49,6 +49,7 @@ function makeContext(
     hasMagazines: boolean
     storyGuidesBuilding: boolean
     discoverEnabled: boolean
+    demoRestricted: boolean
     publicDemo: boolean
   }> = {},
 ) {
@@ -64,6 +65,7 @@ function makeContext(
     hasMagazines: overrides.hasMagazines,
     storyGuidesBuilding: overrides.storyGuidesBuilding,
     discoverEnabled: overrides.discoverEnabled,
+    demoRestricted: overrides.demoRestricted,
     publicDemo: overrides.publicDemo,
   }
 }
@@ -339,6 +341,16 @@ describe('sidebar nav registry', () => {
     expect(allowedIds(makeContext({ permissions: [Permission.DiscoverExternal] }))).not.toContain('discover')
     expect(allowedIds(makeContext({ permissions: [Permission.DiscoverExternal], discoverEnabled: true }))).toContain('discover')
     expect(resolveNavEntry(entry('discover'), makeContext(), makeRoute('discover'), 'Discover').isActive).toBe(true)
+  })
+
+  it('shows Manga under Browse only to a reader with the permission, and never to a demo-restricted account', () => {
+    const reader = makeContext({ permissions: [Permission.MangaAccess] })
+    expect(entry('manga').zone).toBe('browse')
+    expect(allowedIds(makeContext())).not.toContain('manga')
+    expect(allowedIds(reader)).toContain('manga')
+    expect(allowedIds({ ...reader, demoRestricted: true })).not.toContain('manga')
+    expect(allowedIds({ ...reader, publicDemo: true })).not.toContain('manga')
+    expect(resolveNavEntry(entry('manga'), reader, makeRoute('manga'), 'Manga').isActive).toBe(true)
   })
 
   it('shows Magazines right after Series, and only to someone who has them', () => {

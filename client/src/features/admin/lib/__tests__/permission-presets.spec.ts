@@ -57,6 +57,11 @@ describe('permission-presets', () => {
     expect(bookRequests?.manage).toEqual([Permission.ManageBookRequests])
   })
 
+  it('leaves manga sources for an administrator to grant', () => {
+    expect(PERMISSION_GROUPS.find((group) => group.id === 'libraryBooks')?.use).toContain(Permission.MangaAccess)
+    expect(presetPermissions('standard')).not.toContain(Permission.MangaAccess)
+  })
+
   it('collapses everything only an administrator holds into one group', () => {
     const administration = PERMISSION_GROUPS.find((group) => group.id === 'administration')
 

@@ -549,6 +549,18 @@ export const routes: RouteRecordRaw[] = [
             meta: { maxWidth: 'max-w-5xl', title: () => t('titles.system.bookRadar') },
           },
           {
+            path: 'admin/manga',
+            name: 'settings-admin-manga',
+            component: () => import('@/features/manga/views/MangaRepositorySettings.vue'),
+            meta: {
+              maxWidth: 'max-w-5xl',
+              requiredPermission: Permission.ManageAppSettings,
+              forbiddenPermission: Permission.DemoRestricted,
+              permissionFallback: 'settings-account-profile',
+              title: () => t('mangaRepositories.title'),
+            },
+          },
+          {
             path: 'admin/audit-log',
             name: 'settings-admin-audit-log',
             component: () => import('@/features/audit/AuditLogPage.vue'),
@@ -770,6 +782,17 @@ export const routes: RouteRecordRaw[] = [
         name: 'discover',
         component: () => import('@/features/discover/views/DiscoverView.vue'),
         meta: { titleRow: true, title: () => t('titles.discover'), requiredPermission: Permission.DiscoverExternal },
+      },
+      {
+        path: '/manga',
+        name: 'manga',
+        component: () => import('@/features/manga/views/MangaView.vue'),
+        meta: {
+          titleRow: true,
+          title: () => t('mangaCatalog.title'),
+          requiredPermission: Permission.MangaAccess,
+          forbiddenPermission: Permission.DemoRestricted,
+        },
       },
       {
         path: '/jobs',

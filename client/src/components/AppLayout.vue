@@ -49,6 +49,7 @@ const GRID_VIEW_NAMES = [
   'CollectionsView',
   'StatisticsBooksView',
   'DiscoverView',
+  'MangaView',
 ]
 
 const viewKey = computed(() => {
