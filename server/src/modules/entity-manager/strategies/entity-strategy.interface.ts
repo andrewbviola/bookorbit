@@ -110,6 +110,8 @@ export interface EntityStrategy {
   split(input: SplitInput): Promise<StrategySplitResult>;
 
   findAffectedBookIds(ids: (number | string)[]): Promise<number[]>;
+  /** Entities used only by private manga libraries the viewer cannot see. */
+  findHiddenEntityIds?(ids: number[], visibleLibraryIds?: number[]): Promise<number[]>;
   getBookCount(id: number | string, scope?: EntityBookScope): Promise<number>;
   getBookTitles(id: number | string, limit: number, scope?: EntityBookScope): Promise<string[]>;
   findEntityById(id: number | string): Promise<{ id: number | string; name: string } | null>;

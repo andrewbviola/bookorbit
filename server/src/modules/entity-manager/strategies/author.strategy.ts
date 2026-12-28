@@ -33,7 +33,12 @@ import type {
   StrategySplitResult,
   EntityBookScope,
 } from './entity-strategy.interface';
-import { assertEntityRelationsWithinLibraries, buildEntityBookScopeClauses } from './entity-book-scope';
+import {
+  assertEntityRelationsWithinLibraries,
+  bookOutsidePrivateManga,
+  buildEntityBookScopeClauses,
+  findPrivateOnlyEntityIds,
+} from './entity-book-scope';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -294,7 +299,12 @@ export class AuthorStrategy implements EntityStrategy {
       .select({ id: authors.id, name: authors.name })
       .from(authors)
       .where(eq(NORMALIZED_AUTHOR_NAME_SQL, normalizedName));
-    const mergeTarget = this.selectPreferredAuthorMatch(existingRows, entityId, displayName);
+    const privateOnlyIds = await this.findHiddenEntityIds(existingRows.map((row) => row.id).filter((id) => id !== entityId));
+    const mergeTarget = this.selectPreferredAuthorMatch(
+      existingRows.filter((row) => !privateOnlyIds.includes(row.id)),
+      entityId,
+      displayName,
+    );
     if (mergeTarget) {
       const mergeResult = await this.merge({
         targetId: mergeTarget.id,
@@ -303,6 +313,12 @@ export class AuthorStrategy implements EntityStrategy {
         libraryIds: input.libraryIds ?? [],
       });
       return { oldName, affectedBookIds: mergeResult.affectedBookIds, wasImplicitMerge: true, mergedEntityId: mergeTarget.id };
+    }
+
+    // The name is taken by rows the caller must not learn about, so those are absorbed instead of becoming the merge target.
+    if (privateOnlyIds.length > 0) {
+      await this.authorsRepo.mergeAuthors(entityId, privateOnlyIds);
+      for (const absorbedId of privateOnlyIds) await this.authorImageStorage.deleteAuthorDir(absorbedId);
     }
 
     await this.authorsRepo.updateAuthorById(entityId, { name: displayName });
@@ -319,11 +335,11 @@ export class AuthorStrategy implements EntityStrategy {
     const affectedBookIds = await this.findAffectedBookIds([entityId]);
 
     if (input.mode === 'soft') {
-      await this.db.delete(bookAuthors).where(eq(bookAuthors.authorId, entityId));
+      await this.db.delete(bookAuthors).where(and(eq(bookAuthors.authorId, entityId), bookOutsidePrivateManga(bookAuthors.bookId)));
       await refreshPrimaryAuthorSortNamesForBooks(this.db, affectedBookIds);
     } else {
-      await this.authorsRepo.deleteAuthors([entityId]);
-      await this.authorImageStorage.deleteAuthorDir(entityId);
+      const deletedIds = await this.authorsRepo.deleteAuthors([entityId]);
+      if (deletedIds.includes(entityId)) await this.authorImageStorage.deleteAuthorDir(entityId);
     }
 
     return { name: entity.name, affectedBookIds };
@@ -376,7 +392,10 @@ export class AuthorStrategy implements EntityStrategy {
 
       await tx.delete(bookAuthors).where(eq(bookAuthors.authorId, input.entityId));
       await tx.delete(authors).where(eq(authors.id, input.entityId));
-      await refreshPrimaryAuthorSortNamesForBooks(tx, affectedBookIds);
+      await refreshPrimaryAuthorSortNamesForBooks(
+        tx,
+        bookRows.map((r) => r.bookId),
+      );
     });
 
     await this.authorImageStorage.deleteAuthorDir(input.entityId);
@@ -393,14 +412,21 @@ export class AuthorStrategy implements EntityStrategy {
   }
 
   private assertMutationScope(entityIds: number[], libraryIds: number[]): Promise<void> {
-    return assertEntityRelationsWithinLibraries(this.db, 'book_authors', 'author_id', entityIds, libraryIds);
+    return assertEntityRelationsWithinLibraries(this.db, 'book_authors', 'author_id', entityIds, libraryIds, 'Author not found');
   }
 
   async findAffectedBookIds(ids: (number | string)[]): Promise<number[]> {
     const numericIds = ids as number[];
     if (numericIds.length === 0) return [];
-    const rows = await this.db.selectDistinct({ bookId: bookAuthors.bookId }).from(bookAuthors).where(inArray(bookAuthors.authorId, numericIds));
+    const rows = await this.db
+      .selectDistinct({ bookId: bookAuthors.bookId })
+      .from(bookAuthors)
+      .where(and(inArray(bookAuthors.authorId, numericIds), bookOutsidePrivateManga(bookAuthors.bookId)));
     return rows.map((r) => r.bookId);
+  }
+
+  findHiddenEntityIds(ids: number[], visibleLibraryIds?: number[]): Promise<number[]> {
+    return findPrivateOnlyEntityIds(this.db, 'book_authors', 'author_id', ids, visibleLibraryIds);
   }
 
   async getBookCount(id: number | string, scope?: EntityBookScope): Promise<number> {

@@ -506,6 +506,7 @@ export class AuthorsService {
         return detail;
       }
 
+      if (values.name !== undefined) await this.absorbPrivateOnlyNamesake(authorId, values.name);
       const updated = await this.authorsRepo.updateAuthorById(authorId, values);
       if (!updated) throw new NotFoundException('Author not found');
       if (values.name !== undefined || values.gender !== undefined) this.bookChanges.notify({ everyone: true });
@@ -888,6 +889,13 @@ export class AuthorsService {
       lastAddedAt: row.lastAddedAt ? row.lastAddedAt.toISOString() : null,
       coverBookId: row.coverBookId ?? null,
     };
+  }
+
+  private async absorbPrivateOnlyNamesake(authorId: number, name: string): Promise<void> {
+    const namesakeId = await this.authorsRepo.findPrivateOnlyAuthorIdByName(name);
+    if (namesakeId === null || namesakeId === authorId) return;
+    await this.authorsRepo.mergeAuthors(authorId, [namesakeId]);
+    await this.authorImageStorage.deleteAuthorDir(namesakeId);
   }
 
   private async withAuthorImageUrls(items: AuthorSummary[]): Promise<AuthorSummary[]> {

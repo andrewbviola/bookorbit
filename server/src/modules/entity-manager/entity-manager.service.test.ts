@@ -932,6 +932,23 @@ describe('EntityManagerService', () => {
       expect(result).toHaveLength(0);
     });
 
+    it('leaves out pairs naming an entity only a private manga library the user cannot see uses', async () => {
+      const { service, repo, strategies } = makeService();
+      repo.findDismissedPairs.mockResolvedValue([
+        { id: 1, entityIdA: 10, entityIdB: 20, reason: null, dismissedAt: new Date('2024-01-01') },
+        { id: 2, entityIdA: 10, entityIdB: 30, reason: null, dismissedAt: new Date('2024-01-01') },
+      ]);
+      const findHiddenEntityIds = vi.fn().mockResolvedValue([30]);
+      Object.assign(strategies.genre, { findHiddenEntityIds });
+      (strategies.genre.findEntityById as any).mockImplementation((id: number) => Promise.resolve({ id, name: `Genre ${id}` }));
+
+      const result = await service.getDismissedPairs('genre', mockUser);
+
+      expect(findHiddenEntityIds).toHaveBeenCalledWith([10, 20, 30], [1, 2]);
+      expect(strategies.genre.findEntityById).not.toHaveBeenCalledWith(30);
+      expect(result.map((pair) => pair.id)).toEqual([1]);
+    });
+
     it('returns inline dismissed pairs directly', async () => {
       const { service, repo } = makeService();
       repo.findInlineDismissedPairs.mockResolvedValue([

@@ -1,6 +1,7 @@
 import { Controller, Body, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Put } from '@nestjs/common';
 import { Permission } from '@bookorbit/types';
 
+import { KeyLibraryScoped } from '../../common/decorators/require-library-access.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { UpdateGlobalPreferencesDto } from './dto/update-global-preferences.dto';
 import { UpdateLibraryOverridesDto } from './dto/update-library-overrides.dto';
@@ -23,11 +24,13 @@ export class MetadataPreferencesController {
   }
 
   @Get('libraries/:id')
+  @KeyLibraryScoped()
   getForLibrary(@Param('id', ParseIntPipe) id: number) {
     return this.service.getForLibrary(id);
   }
 
   @Put('libraries/:id')
+  @KeyLibraryScoped()
   @HttpCode(HttpStatus.OK)
   setLibraryOverrides(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateLibraryOverridesDto) {
     return this.service.setLibraryOverrides(id, dto.overrides);
@@ -40,6 +43,7 @@ export class MetadataPreferencesController {
   }
 
   @Delete('libraries/:id')
+  @KeyLibraryScoped()
   @HttpCode(HttpStatus.NO_CONTENT)
   resetLibraryToGlobal(@Param('id', ParseIntPipe) id: number) {
     return this.service.resetLibraryToGlobal(id);

@@ -4,7 +4,7 @@ import { bookSeries } from '../../../db/schema';
 import { SeriesStrategy } from './series.strategy';
 
 function makeStrategy(db: Record<string, unknown> = {}) {
-  return new SeriesStrategy(db as never);
+  return new SeriesStrategy({ execute: vi.fn().mockResolvedValue({ rows: [] }), ...db } as never);
 }
 
 function flattenSql(value: unknown): string {
@@ -364,7 +364,7 @@ describe('SeriesStrategy', () => {
   });
 
   it('hard deletes an unused series row when no scoped books are affected', async () => {
-    const execute = vi.fn().mockResolvedValue(undefined);
+    const execute = vi.fn().mockResolvedValue({ rows: [] });
     const strategy = makeStrategy({ execute });
     vi.spyOn(strategy, 'findEntityById').mockResolvedValue({ id: 2, name: 'Old', kind: 'books' });
     vi.spyOn(strategy as never, 'findAffectedBookIdsInLibraries').mockResolvedValue([]);
@@ -374,7 +374,16 @@ describe('SeriesStrategy', () => {
       affectedBookIds: [],
     });
 
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('hides private-only manga series as not found on rename and delete', async () => {
+    const execute = vi.fn().mockResolvedValue({ rows: [{ isShared: false, isOutsideScope: false }] });
+    const strategy = makeStrategy({ execute });
+    vi.spyOn(strategy, 'findEntityById').mockResolvedValue({ id: 9, name: 'Private Manga', kind: 'books' });
+
+    await expect(strategy.rename({ entityId: 9, newName: 'Renamed', userId: 1, libraryIds: [1] })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(strategy.deleteEntity({ entityId: 9, mode: 'hard', libraryIds: [1] })).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('throws when deleting a missing series', async () => {

@@ -124,10 +124,19 @@ describe('ScannerRepository', () => {
 
   it('returns unique accessible user ids including explicit library access and superusers', async () => {
     const { repo, queues } = makeRepo();
+    queues.select.push([{ mangaOwnerId: null }]);
     queues.select.push([{ userId: 2 }, { userId: 3 }]);
     queues.select.push([{ userId: 1 }, { userId: 3 }]);
 
     await expect(repo.findLibraryAccessibleUserIds(9)).resolves.toEqual([2, 3, 1]);
+  });
+
+  it('returns only the manga owner for a personal manga library', async () => {
+    const { repo, queues, db } = makeRepo();
+    queues.select.push([{ mangaOwnerId: 42 }]);
+
+    await expect(repo.findLibraryAccessibleUserIds(12)).resolves.toEqual([42]);
+    expect(db.select).toHaveBeenCalledTimes(1);
   });
 
   it('creates and updates books, including primary file reassignment and missing state', async () => {

@@ -5,7 +5,7 @@ import type {
   BookMetadataFetchLibraryConfig,
   BookMetadataFetchLibraryConfigEntry,
 } from '@bookorbit/types';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -95,6 +95,7 @@ export class BookMetadataFetchConfigService {
           lastQueuedCount: libraries.bookMetadataFetchLastQueuedCount,
         })
         .from(libraries)
+        .where(isNull(libraries.mangaOwnerId))
         // The sidebar's order, so the tabs read the same way as Field Rules'.
         .orderBy(asc(libraries.displayOrder), asc(libraries.name)),
     ]);
@@ -112,7 +113,7 @@ export class BookMetadataFetchConfigService {
   }
 
   async bookLibraryIds(): Promise<number[]> {
-    const rows = await this.db.select({ id: libraries.id }).from(libraries).orderBy(asc(libraries.id));
+    const rows = await this.db.select({ id: libraries.id }).from(libraries).where(isNull(libraries.mangaOwnerId)).orderBy(asc(libraries.id));
     return rows.map((row) => row.id);
   }
 

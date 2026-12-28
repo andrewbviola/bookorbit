@@ -27,7 +27,12 @@ import type {
   StrategySplitResult,
   EntityBookScope,
 } from './entity-strategy.interface';
-import { buildEntityBookScopeClauses } from './entity-book-scope';
+import {
+  assertEntityRelationsWithinLibraries,
+  bookOutsidePrivateManga,
+  buildEntityBookScopeClauses,
+  findPrivateOnlyEntityIds,
+} from './entity-book-scope';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -188,6 +193,17 @@ export class SeriesStrategy implements EntityStrategy {
     const target = await this.findEntityById(targetId);
     if (!target) throw new NotFoundException('series not found');
 
+    if (input.libraryIds) {
+      await assertEntityRelationsWithinLibraries(
+        this.db,
+        'book_series_memberships',
+        'series_id',
+        [targetId, ...sourceIds],
+        input.libraryIds,
+        'series not found',
+      );
+    }
+
     const affectedBookIds = await this.findAffectedBookIdsInLibraries(sourceIds, input.libraryIds);
     if (affectedBookIds.length === 0) return { affectedBookIds };
 
@@ -208,6 +224,8 @@ export class SeriesStrategy implements EntityStrategy {
 
     const newName = normalizeMetadataText(input.newName);
     if (!newName) throw new BadRequestException('Name cannot be empty');
+
+    await assertEntityRelationsWithinLibraries(this.db, 'book_series_memberships', 'series_id', [entityId], input.libraryIds, 'series not found');
 
     const affectedBookIds = await this.findAffectedBookIdsInLibraries([entityId], input.libraryIds);
     if (affectedBookIds.length === 0) {
@@ -247,6 +265,8 @@ export class SeriesStrategy implements EntityStrategy {
     const entity = await this.findEntityById(entityId);
     if (!entity) throw new NotFoundException('series not found');
 
+    await assertEntityRelationsWithinLibraries(this.db, 'book_series_memberships', 'series_id', [entityId], input.libraryIds, 'series not found');
+
     const affectedBookIds = await this.findAffectedBookIdsInLibraries([entityId], input.libraryIds);
     if (affectedBookIds.length > 0) {
       await this.db.transaction(async (tx) => {
@@ -274,8 +294,12 @@ export class SeriesStrategy implements EntityStrategy {
     const rows = await this.db
       .select({ bookId: bookSeriesMemberships.bookId })
       .from(bookSeriesMemberships)
-      .where(inArray(bookSeriesMemberships.seriesId, seriesIds));
+      .where(and(inArray(bookSeriesMemberships.seriesId, seriesIds), bookOutsidePrivateManga(bookSeriesMemberships.bookId)));
     return [...new Set(rows.map((row) => row.bookId))];
+  }
+
+  findHiddenEntityIds(ids: number[], visibleLibraryIds?: number[]): Promise<number[]> {
+    return findPrivateOnlyEntityIds(this.db, 'book_series_memberships', 'series_id', ids, visibleLibraryIds);
   }
 
   async getBookCount(id: number | string, scope?: EntityBookScope): Promise<number> {

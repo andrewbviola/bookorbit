@@ -472,7 +472,10 @@ export class BookMetadataFetchQueueRepository {
   }
 
   private previewScopeClause(libraryIds?: readonly number[]): SQL {
-    const parts: SQL[] = [eq(books.status, 'present')];
+    const parts: SQL[] = [
+      eq(books.status, 'present'),
+      sql`${books.libraryId} in (select ${libraries.id} from ${libraries} where ${libraries.mangaOwnerId} is null)`,
+    ];
     if (libraryIds) parts.push(libraryIds.length > 0 ? inArray(books.libraryId, [...libraryIds]) : sql`false`);
     return and(...parts)!;
   }
@@ -525,10 +528,7 @@ export class BookMetadataFetchQueueRepository {
 
     const notAlreadyQueued = sql`NOT EXISTS (SELECT 1 FROM ${bookMetadataFetchQueue} WHERE ${bookMetadataFetchQueue.bookId} = ${bookMetadata.bookId})`;
 
-    const whereClause =
-      libraryId !== undefined
-        ? and(eq(books.status, 'present'), eq(books.libraryId, libraryId), eligibilityClause, notAlreadyQueued)
-        : and(eq(books.status, 'present'), eligibilityClause, notAlreadyQueued);
+    const whereClause = and(this.previewScopeClause(libraryId === undefined ? undefined : [libraryId]), eligibilityClause, notAlreadyQueued);
     return whereClause ?? null;
   }
 

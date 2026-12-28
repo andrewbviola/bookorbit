@@ -17,7 +17,7 @@ import { UpdateMeDto } from './dto/update-me.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UpdateMeSettingsDto } from './dto/update-me-settings.dto';
 import { UpdateSeriesCollapsePreferencesDto } from './dto/update-series-collapse-preferences.dto';
-import { USER_DELETING, UserEventsService, type UserDeletingEvent } from './user-events.service';
+import { USER_DELETING, USER_DELETED, UserEventsService, type UserDeletionEvent } from './user-events.service';
 import { PASSWORD_RESET_LIFETIME_MINUTES, UserRepository, type IssuedResetToken, type UserListQuery } from './user.repository';
 import { AppSettingsService } from '../app-settings/app-settings.service';
 import { UserStatisticsService } from '../user-statistics/user-statistics.service';
@@ -322,26 +322,19 @@ export class UserService {
     if (id === requestingUser.id) {
       throw new ConflictException('You cannot delete your own account');
     }
-    const result = await this.userRepo.deleteManagedUser(requestingUser.id, id, () => this.announceDeletion(id));
+    const result = await this.userRepo.deleteManagedUser(requestingUser.id, id, () => this.announceDeletion(id, USER_DELETING));
     if (result === 'target_not_found') throw new NotFoundException('User not found');
     if (result === 'requester_not_superuser') throw new ForbiddenException('Only administrators can delete administrator accounts');
     if (result === 'last_superuser') throw new ConflictException('Cannot delete the last administrator');
+    await this.announceDeletion(id, USER_DELETED);
   }
 
-  /**
-   * Gives everything holding work on this account's behalf the chance to stop it, before the
-   * cascade removes the only rows that say the work exists.
-   *
-   * Awaited, because running afterwards would be pointless: a torrent whose attempt row is gone
-   * cannot be found again. Failures are logged and the deletion proceeds - an account the operator
-   * asked to remove must go, and the alternative to a leaked torrent is an account that cannot be
-   * deleted at all.
-   */
-  private async announceDeletion(userId: number): Promise<void> {
+  /** Stop external jobs before the cascade and remove stored data only once deletion commits. */
+  private async announceDeletion(userId: number, phase: typeof USER_DELETING | typeof USER_DELETED): Promise<void> {
     const pending: Promise<void>[] = [];
-    const event: UserDeletingEvent = { userId, waitFor: (work) => pending.push(work) };
+    const event: UserDeletionEvent = { userId, waitFor: (work) => pending.push(work) };
     try {
-      this.events.emit(USER_DELETING, event);
+      this.events.emit(phase, event);
     } catch (error: unknown) {
       // A listener that threw before it could register anything, which is still not a reason to
       // refuse the deletion; whatever it holds is reported here and left running.
@@ -352,9 +345,7 @@ export class UserService {
     for (const outcome of await Promise.allSettled(pending)) {
       if (outcome.status !== 'rejected') continue;
       const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
-      this.logger.warn(
-        `[user.delete] [fail] userId=${userId} error="${sanitizeLogValue(message)}" - work belonging to this account could not be stopped before deletion`,
-      );
+      this.logger.warn(`[user.delete] [fail] userId=${userId} error="${sanitizeLogValue(message)}" - account cleanup failed during ${phase}`);
     }
   }
 

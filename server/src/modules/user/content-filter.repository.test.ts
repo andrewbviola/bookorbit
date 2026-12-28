@@ -185,6 +185,29 @@ describe('ContentFilterRepository', () => {
     expect(mockDb.transaction).not.toHaveBeenCalled();
   });
 
+  it('replaceFilters filters private-only tags and genres out when validating entity ids', async () => {
+    const tx = makeTx();
+    mockDb.where.mockResolvedValueOnce([{ id: 1 }]).mockResolvedValueOnce([{ id: 3 }]);
+    mockDb.transaction.mockImplementation(async (cb: (db: typeof tx) => Promise<void>) => cb(tx));
+
+    await repo.replaceFilters(7, {
+      includeTagIds: [1],
+      excludeTagIds: [],
+      includeGenreIds: [3],
+      excludeGenreIds: [],
+    });
+
+    const flattenSql = (node: unknown): string => {
+      if (typeof node === 'string') return node;
+      if (Array.isArray(node)) return node.map(flattenSql).join(' ');
+      if (!node || typeof node !== 'object') return '';
+      const record = node as { queryChunks?: unknown[]; value?: unknown; name?: unknown };
+      return [record.name, record.value, record.queryChunks].map(flattenSql).join(' ');
+    };
+    expect(flattenSql(mockDb.where.mock.calls[0][0])).toContain('manga_owner_id');
+    expect(flattenSql(mockDb.where.mock.calls[1][0])).toContain('manga_owner_id');
+  });
+
   it('replaceFilters accepts duplicate ids in tag and genre arrays', async () => {
     const tx = makeTx();
     mockDb.where.mockResolvedValueOnce([{ id: 1 }, { id: 2 }]).mockResolvedValueOnce([{ id: 3 }, { id: 4 }]);

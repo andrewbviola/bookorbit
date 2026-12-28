@@ -15,9 +15,13 @@ import { EventEmitter } from 'events';
  */
 export const USER_DELETING = 'user.deleting';
 
-export interface UserDeletingEvent {
+// Files must outlive any rollback. Only this second event follows a committed deletion.
+export const USER_DELETED = 'user.deleted';
+export type UserDeletingEvent = UserDeletionEvent;
+
+export interface UserDeletionEvent {
   userId: number;
-  /** Registers work to finish before the account and everything cascading from it is removed. */
+  /** Registers work to finish before the deletion advances past this phase. */
   waitFor(work: Promise<void>): void;
 }
 

@@ -4,6 +4,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
+import { bookOutsidePrivateManga } from './core/private-manga';
 
 type Db = NodePgDatabase<typeof schema>;
 type MigrationRunState = 'draft' | 'preflight_failed' | 'dry_run_ready' | 'running' | 'failed' | 'completed';
@@ -87,7 +88,7 @@ export class MigrationRepository {
       const rows = await this.db
         .select({ absolutePath: schema.bookFiles.absolutePath })
         .from(schema.bookFiles)
-        .where(inArray(schema.bookFiles.absolutePath, batch));
+        .where(and(inArray(schema.bookFiles.absolutePath, batch), bookOutsidePrivateManga(schema.bookFiles.bookId)));
       for (const row of rows) out.add(row.absolutePath);
     }
 

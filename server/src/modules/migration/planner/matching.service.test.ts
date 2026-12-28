@@ -1,6 +1,8 @@
 import type { SourceBook } from '../adapters/source-adapter.types';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it, vi } from 'vitest';
 
+import * as schema from '../../../db/schema';
 import { applyPathMappings, deriveUnresolvedReason, MatchingService } from './matching.service';
 
 describe('applyPathMappings', () => {
@@ -426,5 +428,37 @@ describe('MatchingService private lookups', () => {
     await (service as never).batchLookupTitleAuthors(books);
 
     expect(execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('never matches a book in a private manga library, whichever identifier is used', async () => {
+    const queries: string[] = [];
+    const client = {
+      query: vi.fn((query: string | { text: string }) => {
+        queries.push((typeof query === 'string' ? query : query.text).replace(/\s+/g, ' '));
+        return Promise.resolve({ rows: [] });
+      }),
+    };
+    const service = new MatchingService(drizzle(client as never, { schema }) as never);
+
+    await service.matchBooks(
+      [
+        sourceBook({
+          title: 'Dune',
+          author: 'Frank Herbert',
+          isbn13: '9780441013593',
+          isbn10: '0441013597',
+          asin: 'B000000001',
+          fileHash: 'hash',
+          filePath: '/books/Dune.cbz',
+        }),
+      ],
+      [],
+    );
+
+    expect(queries).toHaveLength(6);
+    for (const query of queries) {
+      expect(query).toMatch(/where private_book\.id = "book_(metadata|files)"\."book_id" and private_library\.manga_owner_id is not null/);
+    }
+    expect(queries[5]).toMatch(/manga_owner_id is not null \) group by source_candidates\.match_key/);
   });
 });

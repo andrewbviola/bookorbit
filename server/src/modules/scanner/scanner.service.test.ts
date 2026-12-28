@@ -15,7 +15,7 @@ vi.mock('fs/promises', async (importOriginal) => {
   };
 });
 
-import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { NotificationType } from '@bookorbit/types';
 import type { MockedFunction } from 'vitest';
 import type { Dirent } from 'fs';
@@ -6005,5 +6005,22 @@ describe('scan cost on large libraries', () => {
     expect(repo.hasBookFileWithAnyHash).not.toHaveBeenCalled();
     expect(repo.createBook).not.toHaveBeenCalled();
     expect(repo.failScanJob).toHaveBeenCalledWith(expect.any(Number), 'I/O error');
+  });
+
+  it('refuses to scan personal manga libraries', async () => {
+    const repo = makeRepo({
+      findLibrarySettings: vi.fn().mockResolvedValue({
+        allowedFormats: ['cbz'],
+        formatPriority: ['cbz'],
+        metadataPrecedence: ['embedded'],
+        excludePatterns: [],
+        organizationMode: 'book_per_folder',
+        mangaOwnerId: 42,
+      }),
+    });
+    const { service } = makeService(repo);
+
+    await expect(service.startScan(9, 'manual')).rejects.toThrow(ForbiddenException);
+    expect(repo.createScanJob).not.toHaveBeenCalled();
   });
 });

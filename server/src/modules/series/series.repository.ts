@@ -443,11 +443,15 @@ export class SeriesRepository {
 
   /** Libraries holding a member of the series; `visible` narrows to the members one reader may see. */
   async findMemberLibraryIds(seriesId: number, visible?: SQL): Promise<number[]> {
-    const rows = await this.db
+    const query = this.db
       .selectDistinct({ libraryId: books.libraryId })
       .from(books)
-      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
-      .where(and(eq(bookSeriesMemberships.seriesId, seriesId), visible));
+      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id));
+    const rows = visible
+      ? await query.where(and(eq(bookSeriesMemberships.seriesId, seriesId), visible))
+      : await query
+          .innerJoin(libraries, eq(libraries.id, books.libraryId))
+          .where(and(eq(bookSeriesMemberships.seriesId, seriesId), isNull(libraries.mangaOwnerId)));
     return rows.map((row) => row.libraryId);
   }
 

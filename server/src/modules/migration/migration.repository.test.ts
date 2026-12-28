@@ -1,3 +1,6 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+
 import * as schema from '../../db/schema';
 import { MigrationRepository } from './migration.repository';
 
@@ -19,6 +22,17 @@ describe('MigrationRepository', () => {
 
     expect(where).toHaveBeenCalledTimes(3);
     expect(existing).toEqual(new Set(['/books/1.epub', '/books/2.epub', '/books/3.epub']));
+  });
+
+  it('does not confirm files of a private manga library', async () => {
+    const where = vi.fn().mockResolvedValue([]);
+    const select = vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where }) });
+
+    await new MigrationRepository({ select } as never).findExistingBookFilePaths(['/manga/1.cbz']);
+
+    expect(new PgDialect().sqlToQuery(where.mock.calls[0]![0] as SQL).sql).toContain(
+      'where private_book.id = "book_files"."book_id" and private_library.manga_owner_id is not null',
+    );
   });
 
   it('short-circuits path lookup when no non-empty input paths are provided', async () => {

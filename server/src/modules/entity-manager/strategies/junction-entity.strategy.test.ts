@@ -1,6 +1,16 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { eq, getTableName, type SQL } from 'drizzle-orm';
+import { PgDialect, QueryBuilder } from 'drizzle-orm/pg-core';
 
+import { bookTags } from '../../../db/schema';
 import { TagStrategy } from './tag.strategy';
+
+function renderWhere(value: unknown): string {
+  return new PgDialect()
+    .sqlToQuery(value as SQL)
+    .sql.replace(/\s+/g, ' ')
+    .trim();
+}
 
 function makeStrategy(db: Record<string, unknown> = {}) {
   return new TagStrategy({ execute: vi.fn().mockResolvedValue({ rows: [] }), ...db } as never);
@@ -224,13 +234,25 @@ describe('TagStrategy (JunctionEntityStrategy)', () => {
 
   describe('merge', () => {
     it('rejects merging entities that are used outside the accessible libraries', async () => {
-      const execute = vi.fn().mockResolvedValue({ rows: [{ '?column?': 1 }] });
+      const execute = vi.fn().mockResolvedValue({ rows: [{ isShared: true, isOutsideScope: true }] });
       const strategy = makeStrategy({ execute });
       vi.spyOn(strategy, 'findEntityById');
 
       await expect(strategy.merge({ targetId: 5, sourceIds: [1], userId: 1, libraryIds: [2] })).rejects.toBeInstanceOf(ForbiddenException);
 
       expect(strategy.findEntityById).not.toHaveBeenCalled();
+    });
+
+    it('reports a guessed id used only by private manga as missing', async () => {
+      const execute = vi.fn().mockResolvedValue({ rows: [{ isShared: false, isOutsideScope: false }] });
+      const transaction = vi.fn();
+      const strategy = makeStrategy({ execute, transaction });
+
+      await expect(strategy.merge({ targetId: 5, sourceIds: [1], userId: 1, libraryIds: [2] })).rejects.toEqual(
+        new NotFoundException('tag not found'),
+      );
+
+      expect(transaction).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException when target entity is not found', async () => {
@@ -320,6 +342,32 @@ describe('TagStrategy (JunctionEntityStrategy)', () => {
       expect(result.affectedBookIds).toEqual([10, 20]);
     });
 
+    it('absorbs a private-only entity holding the name without reporting it', async () => {
+      const findEntityLimit = vi.fn().mockResolvedValueOnce([{ name: 'Old' }]);
+      const existingLimit = vi.fn().mockResolvedValueOnce([{ id: 7 }]);
+      const where = vi.fn().mockReturnValueOnce({ limit: findEntityLimit }).mockReturnValueOnce({ limit: existingLimit });
+      const from = vi.fn().mockReturnValue({ where });
+      const select = vi.fn().mockReturnValue({ from });
+      const execute = vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ isShared: true, isOutsideScope: false }] })
+        .mockResolvedValueOnce({ rows: [{ id: 7 }] });
+      const { transaction, selectDistinctWhere, insertValues, deleteFrom, updateSet } = makeTransactionMock();
+      selectDistinctWhere.mockResolvedValue([{ bookId: 90 }]);
+
+      const strategy = makeStrategy({ select, execute, transaction });
+      vi.spyOn(strategy, 'merge');
+      vi.spyOn(strategy, 'findAffectedBookIds').mockResolvedValue([5]);
+
+      const result = await strategy.rename({ entityId: 1, newName: 'Manga', userId: 1, libraryIds: [1] });
+
+      expect(strategy.merge).not.toHaveBeenCalled();
+      expect(insertValues).toHaveBeenCalledWith([{ bookId: 90, tagId: 1 }]);
+      expect(deleteFrom.mock.calls.map(([table]) => getTableName(table))).toEqual(['book_tags', 'tags']);
+      expect(updateSet).toHaveBeenCalledWith({ name: 'Manga' });
+      expect(result).toEqual({ oldName: 'Old', affectedBookIds: [5], wasImplicitMerge: false });
+    });
+
     it('performs a simple rename when no conflicting name exists', async () => {
       const findEntityLimit = vi.fn().mockResolvedValueOnce([{ name: 'Old' }]);
       const existingLimit = vi.fn().mockResolvedValueOnce([]);
@@ -369,26 +417,28 @@ describe('TagStrategy (JunctionEntityStrategy)', () => {
       const result = await strategy.deleteEntity({ entityId: 1, mode: 'soft', libraryIds: [1] });
 
       expect(deleteFrom).toHaveBeenCalledTimes(1);
+      expect(renderWhere(deleteWhere.mock.calls[0]![0])).toContain('private_library.manga_owner_id IS NOT NULL');
       expect(result).toEqual({ name: 'Fantasy', affectedBookIds: [10] });
     });
 
-    it('hard mode with hasCascade=true deletes entity table directly (no transaction)', async () => {
+    it('hard mode unlinks shared books and removes the entity only when no private manga book still uses it', async () => {
       const limit = vi.fn().mockResolvedValue([{ name: 'Fantasy' }]);
       const where = vi.fn().mockReturnValue({ limit });
       const from = vi.fn().mockReturnValue({ where });
       const select = vi.fn().mockReturnValue({ from });
 
-      const deleteWhere = vi.fn().mockResolvedValue(undefined);
-      const deleteFrom = vi.fn().mockReturnValue({ where: deleteWhere });
-      const transaction = vi.fn();
+      const remainingRelations = new QueryBuilder().select({ bookId: bookTags.bookId }).from(bookTags).where(eq(bookTags.tagId, 1));
+      const { transaction, tx, deleteFrom, deleteWhere } = makeTransactionMock();
+      tx.select = vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where: vi.fn().mockReturnValue(remainingRelations) }) });
 
-      const strategy = makeStrategy({ select, delete: deleteFrom, transaction });
+      const strategy = makeStrategy({ select, transaction });
       vi.spyOn(strategy, 'findAffectedBookIds').mockResolvedValue([10]);
 
       const result = await strategy.deleteEntity({ entityId: 1, mode: 'hard', libraryIds: [1] });
 
-      expect(transaction).not.toHaveBeenCalled();
-      expect(deleteFrom).toHaveBeenCalledTimes(1);
+      expect(deleteFrom.mock.calls.map(([table]) => getTableName(table))).toEqual(['book_tags', 'tags']);
+      expect(renderWhere(deleteWhere.mock.calls[0]![0])).toContain('private_library.manga_owner_id IS NOT NULL');
+      expect(renderWhere(deleteWhere.mock.calls[1]![0])).toMatch(/"tags"\."id" = \$1 and not exists \(select .* from "book_tags"/);
       expect(result).toEqual({ name: 'Fantasy', affectedBookIds: [10] });
     });
   });
@@ -459,6 +509,7 @@ describe('TagStrategy (JunctionEntityStrategy)', () => {
       await expect(strategy.findAffectedBookIds([1, 2])).resolves.toEqual([3, 7]);
 
       expect(selectDistinct).toHaveBeenCalledTimes(1);
+      expect(renderWhere(where.mock.calls[0]![0])).toContain('private_library.manga_owner_id IS NOT NULL');
     });
   });
 

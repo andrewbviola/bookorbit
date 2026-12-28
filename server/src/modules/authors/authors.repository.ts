@@ -13,6 +13,7 @@ import * as schema from '../../db/schema';
 import { authors, bookAuthors, bookMetadata, books } from '../../db/schema';
 import { AuthorBookSort } from './dto/list-author-books.dto';
 import { AuthorListSort, SortDirection } from './dto/list-authors.dto';
+import { authorHasBooks, authorUsedByShared, BOOK_OUTSIDE_PRIVATE_MANGA } from './private-manga-authors';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -442,18 +443,32 @@ export class AuthorsRepository {
 
   async findBookIdsByAuthorIds(authorIds: number[]): Promise<number[]> {
     if (authorIds.length === 0) return [];
-    const rows = await this.db.selectDistinct({ bookId: bookAuthors.bookId }).from(bookAuthors).where(inArray(bookAuthors.authorId, authorIds));
+    const rows = await this.db
+      .selectDistinct({ bookId: bookAuthors.bookId })
+      .from(bookAuthors)
+      .where(and(inArray(bookAuthors.authorId, authorIds), BOOK_OUTSIDE_PRIVATE_MANGA));
     return rows.map((row) => row.bookId);
   }
 
+  /** Libraries that decide who may edit these authors. A private manga library counts only for an author no shared library uses. */
   async findRelatedLibraryIds(authorIds: number[]): Promise<number[]> {
     if (authorIds.length === 0) return [];
     const rows = await this.db
       .selectDistinct({ libraryId: books.libraryId })
       .from(bookAuthors)
       .innerJoin(books, eq(books.id, bookAuthors.bookId))
-      .where(inArray(bookAuthors.authorId, authorIds));
+      .where(and(inArray(bookAuthors.authorId, authorIds), or(BOOK_OUTSIDE_PRIVATE_MANGA, sql`NOT ${authorUsedByShared(bookAuthors.authorId)}`)));
     return rows.map((row) => row.libraryId);
+  }
+
+  /** The author holding exactly this name while no shared library uses them. The unique name would otherwise block a rename nobody can explain. */
+  async findPrivateOnlyAuthorIdByName(name: string): Promise<number | null> {
+    const [row] = await this.db
+      .select({ id: authors.id })
+      .from(authors)
+      .where(and(eq(authors.name, name), authorHasBooks(authors.id), sql`NOT ${authorUsedByShared(authors.id)}`))
+      .limit(1);
+    return row?.id ?? null;
   }
 
   async mergeAuthors(targetAuthorId: number, sourceAuthorIds: number[]): Promise<void> {
@@ -490,22 +505,31 @@ export class AuthorsRepository {
     });
   }
 
-  async deleteAuthors(authorIds: number[]): Promise<void> {
-    if (authorIds.length === 0) return;
+  /**
+   * Unlinks the authors from shared books and removes those left without any. An author still on a
+   * private manga book stays for its owner. Returns the ids whose rows are gone.
+   */
+  async deleteAuthors(authorIds: number[]): Promise<number[]> {
+    if (authorIds.length === 0) return [];
 
-    await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
+      const sharedRelations = and(inArray(bookAuthors.authorId, authorIds), BOOK_OUTSIDE_PRIVATE_MANGA);
       const relations = await tx
         .select({
           bookId: bookAuthors.bookId,
         })
         .from(bookAuthors)
-        .where(inArray(bookAuthors.authorId, authorIds));
-      await tx.delete(bookAuthors).where(inArray(bookAuthors.authorId, authorIds));
-      await tx.delete(authors).where(inArray(authors.id, authorIds));
+        .where(sharedRelations);
+      await tx.delete(bookAuthors).where(sharedRelations);
+      const deleted = await tx
+        .delete(authors)
+        .where(and(inArray(authors.id, authorIds), sql`NOT ${authorHasBooks(authors.id)}`))
+        .returning({ id: authors.id });
       await refreshPrimaryAuthorSortNamesForBooks(
         tx,
         relations.map((row) => row.bookId),
       );
+      return deleted.map((row) => row.id);
     });
   }
 

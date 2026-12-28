@@ -453,8 +453,7 @@ export class EntityManagerService {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async getDismissedPairs(entityType: EntityType, _user: RequestUser): Promise<DismissedPairInfo[]> {
+  async getDismissedPairs(entityType: EntityType, user: RequestUser): Promise<DismissedPairInfo[]> {
     const strategy = this.getStrategy(entityType);
 
     if (strategy.isInline) {
@@ -472,10 +471,14 @@ export class EntityManagerService {
     }
 
     const pairs = await this.repo.findDismissedPairs(entityType);
-    const uniqueIds = new Set<number | string>();
+    const uniqueIds = new Set<number>();
     for (const p of pairs) {
       uniqueIds.add(p.entityIdA);
       uniqueIds.add(p.entityIdB);
+    }
+    if (strategy.findHiddenEntityIds && uniqueIds.size > 0) {
+      const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      for (const id of await strategy.findHiddenEntityIds([...uniqueIds], libraryIds)) uniqueIds.delete(id);
     }
 
     const entityMap = new Map<number | string, { id: number | string; name: string }>();

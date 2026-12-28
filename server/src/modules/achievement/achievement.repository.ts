@@ -20,6 +20,7 @@ import {
   annotations,
   collections,
   books,
+  libraries,
   bookFiles,
   bookMetadata,
   bookGenres,
@@ -269,15 +270,25 @@ export class AchievementRepository {
       const rows = await this.db
         .select({ id: books.id })
         .from(books)
-        .where(and(inArray(books.id, uniqueBookIds), eq(books.status, 'present')));
+        .innerJoin(libraries, eq(books.libraryId, libraries.id))
+        .where(
+          and(inArray(books.id, uniqueBookIds), eq(books.status, 'present'), or(isNull(libraries.mangaOwnerId), eq(libraries.mangaOwnerId, userId))),
+        );
       return new Set(rows.map((row) => row.id));
     }
 
     const rows = await this.db
       .select({ id: books.id })
       .from(books)
-      .innerJoin(userLibraryAccess, eq(books.libraryId, userLibraryAccess.libraryId))
-      .where(and(inArray(books.id, uniqueBookIds), eq(books.status, 'present'), eq(userLibraryAccess.userId, userId)));
+      .innerJoin(libraries, eq(books.libraryId, libraries.id))
+      .leftJoin(userLibraryAccess, and(eq(userLibraryAccess.libraryId, libraries.id), eq(userLibraryAccess.userId, userId)))
+      .where(
+        and(
+          inArray(books.id, uniqueBookIds),
+          eq(books.status, 'present'),
+          or(and(isNull(libraries.mangaOwnerId), isNotNull(userLibraryAccess.userId)), eq(libraries.mangaOwnerId, userId)),
+        ),
+      );
     return new Set(rows.map((row) => row.id));
   }
 
@@ -339,14 +350,24 @@ export class AchievementRepository {
 
   async countAccessibleBooks(userId: number, isSuperuser: boolean): Promise<number> {
     if (isSuperuser) {
-      const [{ value }] = await this.db.select({ value: count() }).from(books).where(eq(books.status, 'present'));
+      const [{ value }] = await this.db
+        .select({ value: count() })
+        .from(books)
+        .innerJoin(libraries, eq(books.libraryId, libraries.id))
+        .where(and(eq(books.status, 'present'), or(isNull(libraries.mangaOwnerId), eq(libraries.mangaOwnerId, userId))));
       return value;
     }
     const [{ value }] = await this.db
       .select({ value: count() })
       .from(books)
-      .innerJoin(userLibraryAccess, eq(books.libraryId, userLibraryAccess.libraryId))
-      .where(and(eq(userLibraryAccess.userId, userId), eq(books.status, 'present')));
+      .innerJoin(libraries, eq(books.libraryId, libraries.id))
+      .leftJoin(userLibraryAccess, and(eq(userLibraryAccess.libraryId, libraries.id), eq(userLibraryAccess.userId, userId)))
+      .where(
+        and(
+          eq(books.status, 'present'),
+          or(and(isNull(libraries.mangaOwnerId), isNotNull(userLibraryAccess.userId)), eq(libraries.mangaOwnerId, userId)),
+        ),
+      );
     return value;
   }
 
@@ -355,15 +376,23 @@ export class AchievementRepository {
       const [{ value }] = await this.db
         .select({ value: countDistinct(bookFiles.format) })
         .from(bookFiles)
-        .where(isNotNull(bookFiles.format));
+        .innerJoin(books, eq(bookFiles.bookId, books.id))
+        .innerJoin(libraries, eq(books.libraryId, libraries.id))
+        .where(and(isNotNull(bookFiles.format), or(isNull(libraries.mangaOwnerId), eq(libraries.mangaOwnerId, userId))));
       return value;
     }
     const [{ value }] = await this.db
       .select({ value: countDistinct(bookFiles.format) })
       .from(bookFiles)
       .innerJoin(books, eq(bookFiles.bookId, books.id))
-      .innerJoin(userLibraryAccess, eq(books.libraryId, userLibraryAccess.libraryId))
-      .where(and(eq(userLibraryAccess.userId, userId), isNotNull(bookFiles.format)));
+      .innerJoin(libraries, eq(books.libraryId, libraries.id))
+      .leftJoin(userLibraryAccess, and(eq(userLibraryAccess.libraryId, libraries.id), eq(userLibraryAccess.userId, userId)))
+      .where(
+        and(
+          isNotNull(bookFiles.format),
+          or(and(isNull(libraries.mangaOwnerId), isNotNull(userLibraryAccess.userId)), eq(libraries.mangaOwnerId, userId)),
+        ),
+      );
     return value;
   }
 

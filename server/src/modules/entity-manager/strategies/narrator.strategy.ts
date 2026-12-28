@@ -24,7 +24,6 @@ export class NarratorStrategy extends JunctionEntityStrategy {
   protected readonly rawTableName = 'narrators';
   protected readonly rawJunctionTable = 'book_narrators';
   protected readonly rawEntityIdCol = 'narrator_id';
-  protected readonly hasCascade = false;
 
   constructor(@Inject(DB) db: Db) {
     super(db);

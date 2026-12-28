@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { asc, eq, inArray, or } from 'drizzle-orm';
+import { asc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -28,12 +28,13 @@ export class PathRepository {
       .where(or(eq(libraries.readOnly, true), libraryIds.length ? inArray(libraries.id, [...libraryIds]) : undefined));
   }
 
-  /** Every library's folders, for landmarks and overlap checks. Callers hold ManageLibraries. */
+  /** Shared libraries' folders, for landmarks and unclaimed scans. Callers hold ManageLibraries. */
   findLibraryFolders(): Promise<LibraryFolderRow[]> {
     return this.db
       .select({ libraryId: libraries.id, name: libraries.name, readOnly: libraries.readOnly, icon: libraries.icon, path: libraryFolders.path })
       .from(libraryFolders)
       .innerJoin(libraries, eq(libraries.id, libraryFolders.libraryId))
+      .where(isNull(libraries.mangaOwnerId))
       .orderBy(asc(libraries.displayOrder), asc(libraries.name), asc(libraryFolders.createdAt), asc(libraryFolders.id));
   }
 }

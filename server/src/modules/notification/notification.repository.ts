@@ -5,7 +5,7 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { NOTIFICATION_TYPE_META, NotificationType, isProblemSeverity } from '@bookorbit/types';
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { notifications, users, userPermissions, userLibraryAccess } from '../../db/schema';
+import { libraries, notifications, users, userPermissions, userLibraryAccess } from '../../db/schema';
 import type { NewNotification, Notification } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -141,6 +141,17 @@ export class NotificationRepository {
   }
 
   async findUserIdsWithLibraryAccess(libraryId: number): Promise<number[]> {
+    const [library] = await this.db.select({ mangaOwnerId: libraries.mangaOwnerId }).from(libraries).where(eq(libraries.id, libraryId)).limit(1);
+    if (!library) return [];
+    if (library.mangaOwnerId !== null) {
+      const [owner] = await this.db
+        .select({ userId: users.id })
+        .from(users)
+        .where(and(eq(users.id, library.mangaOwnerId), eq(users.active, true)))
+        .limit(1);
+      return owner ? [owner.userId] : [];
+    }
+
     const byAccess = this.db
       .select({ userId: userLibraryAccess.userId })
       .from(userLibraryAccess)

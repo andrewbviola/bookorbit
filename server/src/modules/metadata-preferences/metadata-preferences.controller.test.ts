@@ -1,6 +1,7 @@
 import type { Mocked } from 'vitest';
 import { MetadataProviderKey } from '@bookorbit/types';
 
+import { KEY_LIBRARY_SCOPE_KEY } from '../../common/decorators/require-library-access.decorator';
 import { MetadataPreferencesController } from './metadata-preferences.controller';
 import { MetadataPreferencesService } from './metadata-preferences.service';
 
@@ -81,5 +82,11 @@ describe('MetadataPreferencesController', () => {
     await controller.resetLibraryToGlobal(8);
 
     expect(service.resetLibraryToGlobal).toHaveBeenCalledWith(8);
+  });
+
+  it('marks library routes as key-library-scoped so private manga libraries are blocked', () => {
+    expect(Reflect.getMetadata(KEY_LIBRARY_SCOPE_KEY, MetadataPreferencesController.prototype.getForLibrary)).toBe(true);
+    expect(Reflect.getMetadata(KEY_LIBRARY_SCOPE_KEY, MetadataPreferencesController.prototype.setLibraryOverrides)).toBe(true);
+    expect(Reflect.getMetadata(KEY_LIBRARY_SCOPE_KEY, MetadataPreferencesController.prototype.resetLibraryToGlobal)).toBe(true);
   });
 });

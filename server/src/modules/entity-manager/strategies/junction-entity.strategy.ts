@@ -24,9 +24,15 @@ import type {
   StrategySplitResult,
   EntityBookScope,
 } from './entity-strategy.interface';
-import { assertEntityRelationsWithinLibraries, buildEntityBookScopeClauses } from './entity-book-scope';
+import {
+  assertEntityRelationsWithinLibraries,
+  bookOutsidePrivateManga,
+  buildEntityBookScopeClauses,
+  findPrivateOnlyEntityIds,
+} from './entity-book-scope';
 
 type Db = NodePgDatabase<typeof schema>;
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 function escapeLike(s: string): string {
   return s.replace(/[%_\\]/g, '\\$&');
@@ -45,7 +51,6 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
   protected abstract readonly rawTableName: string;
   protected abstract readonly rawJunctionTable: string;
   protected abstract readonly rawEntityIdCol: string;
-  protected abstract readonly hasCascade: boolean;
 
   constructor(@Inject(DB) protected readonly db: Db) {}
 
@@ -204,22 +209,7 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
 
     const affectedBookIds = await this.findAffectedBookIds(sourceIds);
 
-    await this.db.transaction(async (tx) => {
-      const sourceRelations = await tx
-        .selectDistinct({ bookId: this.junctionBookIdCol })
-        .from(this.junctionTable)
-        .where(inArray(this.junctionEntityIdCol, sourceIds));
-
-      if (sourceRelations.length > 0) {
-        await tx
-          .insert(this.junctionTable)
-          .values(sourceRelations.map((r: any) => this.buildJunctionRow(r.bookId, targetId)))
-          .onConflictDoNothing();
-      }
-
-      await tx.delete(this.junctionTable).where(inArray(this.junctionEntityIdCol, sourceIds));
-      await tx.delete(this.entityTable).where(inArray(this.entityIdCol, sourceIds));
-    });
+    await this.db.transaction((tx) => this.moveRelations(tx, targetId, sourceIds));
 
     return { affectedBookIds };
   }
@@ -237,6 +227,16 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
     const [existing] = await this.db.select({ id: this.entityIdCol }).from(this.entityTable).where(eq(this.nameCol, trimmed)).limit(1);
     if (existing && (existing as any).id !== entityId) {
       const existingId = (existing as any).id as number;
+      const [privateOnlyId] = await this.findHiddenEntityIds([existingId]);
+      if (privateOnlyId !== undefined) {
+        // The name is taken by a row the caller must not learn about, so that row is absorbed instead of becoming the merge target.
+        await this.db.transaction(async (tx) => {
+          await this.moveRelations(tx, entityId, [privateOnlyId]);
+          await tx.update(this.entityTable).set({ name: trimmed }).where(eq(this.entityIdCol, entityId));
+        });
+        return { oldName, affectedBookIds: await this.findAffectedBookIds([entityId]), wasImplicitMerge: false };
+      }
+
       const mergeResult = await this.merge({ targetId: existingId, sourceIds: [entityId], userId: input.userId, libraryIds: input.libraryIds ?? [] });
       return { oldName, affectedBookIds: mergeResult.affectedBookIds, wasImplicitMerge: true, mergedEntityId: existingId };
     }
@@ -254,17 +254,19 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
 
     const affectedBookIds = await this.findAffectedBookIds([entityId]);
 
+    const sharedRelations = and(eq(this.junctionEntityIdCol, entityId), bookOutsidePrivateManga(this.junctionBookIdCol));
+
     if (input.mode === 'soft') {
-      await this.db.delete(this.junctionTable).where(eq(this.junctionEntityIdCol, entityId));
+      await this.db.delete(this.junctionTable).where(sharedRelations);
     } else {
-      if (!this.hasCascade) {
-        await this.db.transaction(async (tx) => {
-          await tx.delete(this.junctionTable).where(eq(this.junctionEntityIdCol, entityId));
-          await tx.delete(this.entityTable).where(eq(this.entityIdCol, entityId));
-        });
-      } else {
-        await this.db.delete(this.entityTable).where(eq(this.entityIdCol, entityId));
-      }
+      await this.db.transaction(async (tx) => {
+        await tx.delete(this.junctionTable).where(sharedRelations);
+        const remainingRelations = tx
+          .select({ one: sql`1` })
+          .from(this.junctionTable)
+          .where(eq(this.junctionEntityIdCol, entityId));
+        await tx.delete(this.entityTable).where(and(eq(this.entityIdCol, entityId), notExists(remainingRelations)));
+      });
     }
 
     return { name: (entity as any).name, affectedBookIds };
@@ -317,8 +319,12 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
     const rows = await this.db
       .selectDistinct({ bookId: this.junctionBookIdCol })
       .from(this.junctionTable)
-      .where(inArray(this.junctionEntityIdCol, numericIds));
+      .where(and(inArray(this.junctionEntityIdCol, numericIds), bookOutsidePrivateManga(this.junctionBookIdCol)));
     return rows.map((r: any) => r.bookId);
+  }
+
+  findHiddenEntityIds(ids: number[], visibleLibraryIds?: number[]): Promise<number[]> {
+    return findPrivateOnlyEntityIds(this.db, this.rawJunctionTable, this.rawEntityIdCol, ids, visibleLibraryIds);
   }
 
   async getBookCount(id: number | string, scope?: EntityBookScope): Promise<number> {
@@ -362,7 +368,31 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
 
   protected abstract buildJunctionRow(bookId: number, entityId: number): Record<string, unknown>;
 
+  private async moveRelations(tx: Tx, targetId: number, sourceIds: number[]): Promise<void> {
+    const sourceRelations = await tx
+      .selectDistinct({ bookId: this.junctionBookIdCol })
+      .from(this.junctionTable)
+      .where(inArray(this.junctionEntityIdCol, sourceIds));
+
+    if (sourceRelations.length > 0) {
+      await tx
+        .insert(this.junctionTable)
+        .values(sourceRelations.map((r: any) => this.buildJunctionRow(r.bookId, targetId)))
+        .onConflictDoNothing();
+    }
+
+    await tx.delete(this.junctionTable).where(inArray(this.junctionEntityIdCol, sourceIds));
+    await tx.delete(this.entityTable).where(inArray(this.entityIdCol, sourceIds));
+  }
+
   private assertMutationScope(entityIds: number[], libraryIds: number[]): Promise<void> {
-    return assertEntityRelationsWithinLibraries(this.db, this.rawJunctionTable, this.rawEntityIdCol, entityIds, libraryIds);
+    return assertEntityRelationsWithinLibraries(
+      this.db,
+      this.rawJunctionTable,
+      this.rawEntityIdCol,
+      entityIds,
+      libraryIds,
+      `${this.entityType} not found`,
+    );
   }
 }

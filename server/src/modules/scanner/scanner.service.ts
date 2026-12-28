@@ -1,6 +1,6 @@
 import { isTransientRegexFailure, RegexMetadataService } from '../metadata/regex/regex-metadata.service';
 import type { RegexMetadataConfig, RegexMetadataPreview } from '@bookorbit/types';
-import { ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { mapWithConcurrency, pipelineWithConcurrency } from '../../common/utils/batch.utils';
 import { buildPathExcludeMatcher, type PathExcludeMatcher } from '../../common/fs-walk.utils';
@@ -822,6 +822,9 @@ export class ScannerService implements OnApplicationBootstrap {
         this.scannerRepo.findLibraryFolders(libraryId),
         this.scannerRepo.findLibrarySettings(libraryId),
       ]);
+      if (settings?.mangaOwnerId != null) {
+        throw new ForbiddenException('This library is managed by the manga reader');
+      }
       if (folders.length === 0) throw new NotFoundException(`Library ${libraryId} has no folders`);
 
       const allowedFormats = settings?.allowedFormats ?? [];

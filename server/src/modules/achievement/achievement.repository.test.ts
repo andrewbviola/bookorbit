@@ -609,8 +609,35 @@ describe('AchievementRepository', () => {
     });
   });
 
+  describe('findAccessibleBookIds', () => {
+    it('scopes superuser lookups through libraries to exclude other users private manga', async () => {
+      const chain = makeSelectChain([{ id: 5 }]);
+      const db = { select: vi.fn().mockReturnValue(chain) };
+      const repo = makeRepo(db);
+
+      const result = await repo.findAccessibleBookIds(7, true, [5, 9]);
+
+      expect(result).toEqual(new Set([5]));
+      expect(chain.innerJoin).toHaveBeenCalledOnce();
+      expect(boundValues(chain.where.mock.calls[0][0])).toContain(7);
+    });
+
+    it('includes a regular users personal manga via libraries left join', async () => {
+      const chain = makeSelectChain([{ id: 9 }]);
+      const db = { select: vi.fn().mockReturnValue(chain) };
+      const repo = makeRepo(db);
+
+      const result = await repo.findAccessibleBookIds(7, false, [5, 9]);
+
+      expect(result).toEqual(new Set([9]));
+      expect(chain.innerJoin).toHaveBeenCalledOnce();
+      expect(chain.leftJoin).toHaveBeenCalledOnce();
+      expect(boundValues(chain.where.mock.calls[0][0])).toContain(7);
+    });
+  });
+
   describe('countAccessibleBooks', () => {
-    it('counts all present books for superuser without join', async () => {
+    it('counts shared and owned manga books for superuser via libraries join', async () => {
       const chain = makeSelectChain([{ value: 100 }]);
       const db = { select: vi.fn().mockReturnValue(chain) };
       const repo = makeRepo(db);
@@ -618,10 +645,11 @@ describe('AchievementRepository', () => {
       const result = await repo.countAccessibleBooks(1, true);
 
       expect(result).toBe(100);
-      expect(chain.innerJoin).not.toHaveBeenCalled();
+      expect(chain.innerJoin).toHaveBeenCalledOnce();
+      expect(boundValues(chain.where.mock.calls[0][0])).toContain(1);
     });
 
-    it('counts books via library access join for regular user', async () => {
+    it('counts granted shared books and owned manga books for regular user', async () => {
       const chain = makeSelectChain([{ value: 25 }]);
       const db = { select: vi.fn().mockReturnValue(chain) };
       const repo = makeRepo(db);
@@ -630,11 +658,12 @@ describe('AchievementRepository', () => {
 
       expect(result).toBe(25);
       expect(chain.innerJoin).toHaveBeenCalledOnce();
+      expect(chain.leftJoin).toHaveBeenCalledOnce();
     });
   });
 
   describe('countDistinctFormats', () => {
-    it('counts formats without join for superuser', async () => {
+    it('counts formats in shared and owned manga libraries for superuser', async () => {
       const chain = makeSelectChain([{ value: 3 }]);
       const db = { select: vi.fn().mockReturnValue(chain) };
       const repo = makeRepo(db);
@@ -642,10 +671,11 @@ describe('AchievementRepository', () => {
       const result = await repo.countDistinctFormats(1, true);
 
       expect(result).toBe(3);
-      expect(chain.innerJoin).not.toHaveBeenCalled();
+      expect(chain.innerJoin).toHaveBeenCalledTimes(2);
+      expect(boundValues(chain.where.mock.calls[0][0])).toContain(1);
     });
 
-    it('counts formats via library join for regular user', async () => {
+    it('counts formats via libraries and access join for regular user', async () => {
       const chain = makeSelectChain([{ value: 2 }]);
       const db = { select: vi.fn().mockReturnValue(chain) };
       const repo = makeRepo(db);
@@ -653,7 +683,8 @@ describe('AchievementRepository', () => {
       const result = await repo.countDistinctFormats(1, false);
 
       expect(result).toBe(2);
-      expect(chain.innerJoin).toHaveBeenCalled();
+      expect(chain.innerJoin).toHaveBeenCalledTimes(2);
+      expect(chain.leftJoin).toHaveBeenCalledOnce();
     });
   });
 

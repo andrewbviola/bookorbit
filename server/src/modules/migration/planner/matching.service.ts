@@ -1,11 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { inArray, or, sql } from 'drizzle-orm';
+import { and, inArray, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../../db';
 import { accentInsensitiveIlike } from '../../../common/utils/accent-insensitive-search.utils';
 import * as schema from '../../../db/schema';
 import type { SourceBook } from '../adapters/source-adapter.types';
+import { bookOutsidePrivateManga } from '../core/private-manga';
 import type { PathMapping, PlannedBookMatch, PlannedUnresolvedBook, UnresolvedReasonCode } from './planner.types';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -148,7 +149,7 @@ export class MatchingService {
       const rows = await this.db
         .select({ bookId: schema.bookMetadata.bookId, isbn13: normalizedTargetIsbn13 })
         .from(schema.bookMetadata)
-        .where(inArray(normalizedTargetIsbn13, chunk));
+        .where(and(inArray(normalizedTargetIsbn13, chunk), bookOutsidePrivateManga(schema.bookMetadata.bookId)));
       for (const row of rows) {
         const isbn = normalizeIsbn(row.isbn13);
         if (!isbn) continue;
@@ -165,7 +166,7 @@ export class MatchingService {
       const rows = await this.db
         .select({ bookId: schema.bookMetadata.bookId, isbn10: normalizedTargetIsbn10 })
         .from(schema.bookMetadata)
-        .where(inArray(normalizedTargetIsbn10, chunk));
+        .where(and(inArray(normalizedTargetIsbn10, chunk), bookOutsidePrivateManga(schema.bookMetadata.bookId)));
       for (const row of rows) {
         const isbn = normalizeIsbn(row.isbn10);
         if (!isbn) continue;
@@ -220,7 +221,12 @@ export class MatchingService {
           audibleId: normalizedTargetAudibleId,
         })
         .from(schema.bookMetadata)
-        .where(or(inArray(normalizedTargetAmazonId, chunk), inArray(normalizedTargetAudibleId, chunk)));
+        .where(
+          and(
+            or(inArray(normalizedTargetAmazonId, chunk), inArray(normalizedTargetAudibleId, chunk)),
+            bookOutsidePrivateManga(schema.bookMetadata.bookId),
+          ),
+        );
 
       for (const row of rows) {
         const matchedAsins = new Set([normalizeAsin(row.amazonId), normalizeAsin(row.audibleId)]);
@@ -272,7 +278,7 @@ export class MatchingService {
       const rows = await this.db
         .select({ bookId: schema.bookFiles.bookId, hash: schema.bookFiles.fileHash })
         .from(schema.bookFiles)
-        .where(inArray(schema.bookFiles.fileHash, chunk));
+        .where(and(inArray(schema.bookFiles.fileHash, chunk), bookOutsidePrivateManga(schema.bookFiles.bookId)));
       for (const row of rows) {
         if (!row.hash) continue;
         const existing = bookIdsByHash.get(row.hash) ?? [];
@@ -311,7 +317,7 @@ export class MatchingService {
       const rows = await this.db
         .select({ bookId: schema.bookFiles.bookId, absolutePath: schema.bookFiles.absolutePath })
         .from(schema.bookFiles)
-        .where(inArray(schema.bookFiles.absolutePath, chunk));
+        .where(and(inArray(schema.bookFiles.absolutePath, chunk), bookOutsidePrivateManga(schema.bookFiles.bookId)));
       for (const row of rows) {
         const bookIds = bookIdsByPath.get(row.absolutePath) ?? new Set<number>();
         bookIds.add(row.bookId);
@@ -388,6 +394,7 @@ export class MatchingService {
           )
           inner join ${schema.bookAuthors} on ${schema.bookAuthors.bookId} = ${schema.bookMetadata.bookId}
           inner join ${schema.authors} on ${schema.authors.id} = ${schema.bookAuthors.authorId}
+          where ${bookOutsidePrivateManga(schema.bookMetadata.bookId)}
           group by source_candidates.match_key, ${schema.bookMetadata.bookId}
         ),
         ranked_matches as (

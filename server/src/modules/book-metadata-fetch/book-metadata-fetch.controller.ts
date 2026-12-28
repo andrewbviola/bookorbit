@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Query } from '@n
 import { type BookMetadataFetchConfig, type BookMetadataFetchConfigOverride, Permission } from '@bookorbit/types';
 
 import { KeyReadSafe } from '../../common/decorators/api-key-policy.decorator';
+import { KeyLibraryScoped } from '../../common/decorators/require-library-access.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { BookMetadataFetchConfigService } from './book-metadata-fetch-config.service';
 import { BookMetadataFetchOrchestratorService } from './book-metadata-fetch-orchestrator.service';
@@ -47,12 +48,14 @@ export class BookMetadataFetchController {
   }
 
   @Get('config/libraries/:id')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageMetadataConfig)
   getLibraryConfig(@Param('id', ParseIntPipe) libraryId: number) {
     return this.configService.getLibraryConfigWithLastRun(libraryId);
   }
 
   @Put('config/libraries/:id')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageMetadataConfig)
   async updateLibraryConfig(@Param('id', ParseIntPipe) libraryId: number, @Body() dto: UpdateLibraryBookMetadataFetchConfigDto) {
     const override: BookMetadataFetchConfigOverride = Object.keys(dto).length === 0 ? null : dto;
@@ -75,6 +78,7 @@ export class BookMetadataFetchController {
   }
 
   @Post('run/:libraryId')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageMetadataConfig)
   async triggerForLibrary(@Param('libraryId', ParseIntPipe) libraryId: number, @Body() dto: TriggerBookMetadataFetchRunDto) {
     const queued = await this.orchestrator.triggerForLibrary(libraryId, dto?.ignoreCache === true);

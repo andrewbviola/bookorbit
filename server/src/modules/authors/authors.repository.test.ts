@@ -137,7 +137,7 @@ describe('AuthorsRepository', () => {
     await expect(repo.findBookIdsByAuthorIds([])).resolves.toEqual([]);
     await expect(repo.findRelatedLibraryIds([])).resolves.toEqual([]);
     await expect(repo.mergeAuthors(1, [])).resolves.toBeUndefined();
-    await expect(repo.deleteAuthors([])).resolves.toBeUndefined();
+    await expect(repo.deleteAuthors([])).resolves.toEqual([]);
 
     expect(db.select).not.toHaveBeenCalled();
     expect(db.selectDistinct).not.toHaveBeenCalled();
@@ -446,19 +446,21 @@ describe('AuthorsRepository', () => {
     txSelectBuilder.where.mockResolvedValue([{ bookId: 10 }]);
     const txDeleteBuilder = {
       where: vi.fn(),
+      returning: vi.fn(),
     };
-    txDeleteBuilder.where.mockResolvedValue(undefined);
+    txDeleteBuilder.where.mockReturnValue(txDeleteBuilder);
+    txDeleteBuilder.returning.mockResolvedValue([{ id: 5 }]);
     const tx = {
       select: vi.fn().mockReturnValue(txSelectBuilder),
       delete: vi.fn().mockReturnValue(txDeleteBuilder),
       execute: vi.fn().mockResolvedValue({ rowCount: 0, rows: [] }),
     };
     const db = {
-      transaction: vi.fn(async (handler: (client: typeof tx) => Promise<void>) => handler(tx)),
+      transaction: vi.fn(async (handler: (client: typeof tx) => Promise<unknown>) => handler(tx)),
     };
     const repo = new AuthorsRepository(db as never);
 
-    await repo.deleteAuthors([5, 6]);
+    await expect(repo.deleteAuthors([5, 6])).resolves.toEqual([5]);
 
     expect(tx.delete).toHaveBeenCalledTimes(2);
     expect(tx.execute).toHaveBeenCalledTimes(1);

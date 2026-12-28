@@ -328,6 +328,7 @@ export class ScannerRepository {
         excludePatterns: libraries.excludePatterns,
         organizationMode: libraries.organizationMode,
         addedAtSource: libraries.addedAtSource,
+        mangaOwnerId: libraries.mangaOwnerId,
       })
       .from(libraries)
       .where(eq(libraries.id, libraryId));
@@ -345,6 +346,10 @@ export class ScannerRepository {
   }
 
   async findLibraryAccessibleUserIds(libraryId: number): Promise<number[]> {
+    const [library] = await this.db.select({ mangaOwnerId: libraries.mangaOwnerId }).from(libraries).where(eq(libraries.id, libraryId)).limit(1);
+    if (!library) return [];
+    if (library.mangaOwnerId !== null) return [library.mangaOwnerId];
+
     const [accessRows, superuserRows] = await Promise.all([
       this.db.select({ userId: userLibraryAccess.userId }).from(userLibraryAccess).where(eq(userLibraryAccess.libraryId, libraryId)),
       this.db.select({ userId: users.id }).from(users).where(eq(users.isSuperuser, true)),

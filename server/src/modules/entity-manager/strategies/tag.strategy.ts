@@ -20,7 +20,6 @@ export class TagStrategy extends JunctionEntityStrategy {
   protected readonly rawTableName = 'tags';
   protected readonly rawJunctionTable = 'book_tags';
   protected readonly rawEntityIdCol = 'tag_id';
-  protected readonly hasCascade = true;
 
   constructor(@Inject(DB) db: Db) {
     super(db);

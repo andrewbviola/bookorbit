@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type { ContentFilterRules, ContentFilterRulesWithNames } from '@bookorbit/types';
@@ -144,7 +144,20 @@ export class ContentFilterRepository {
 
   private async validateEntityIds(tagIds: number[], genreIds: number[]): Promise<void> {
     if (tagIds.length > 0) {
-      const existing = await this.db.select({ id: schema.tags.id }).from(schema.tags).where(inArray(schema.tags.id, tagIds));
+      const notPrivateOnlyTag = sql`(
+        NOT EXISTS (SELECT 1 FROM ${schema.bookTags} WHERE ${schema.bookTags.tagId} = ${schema.tags.id})
+        OR EXISTS (
+          SELECT 1
+          FROM ${schema.bookTags}
+          JOIN ${schema.books} ON ${schema.books.id} = ${schema.bookTags.bookId}
+          JOIN ${schema.libraries} ON ${schema.libraries.id} = ${schema.books.libraryId}
+          WHERE ${schema.bookTags.tagId} = ${schema.tags.id} AND ${schema.libraries.mangaOwnerId} IS NULL
+        )
+      )`;
+      const existing = await this.db
+        .select({ id: schema.tags.id })
+        .from(schema.tags)
+        .where(and(inArray(schema.tags.id, tagIds), notPrivateOnlyTag));
       const existingSet = new Set(existing.map((r) => r.id));
       const missing = tagIds.filter((id) => !existingSet.has(id));
       if (missing.length > 0) {
@@ -153,7 +166,20 @@ export class ContentFilterRepository {
     }
 
     if (genreIds.length > 0) {
-      const existing = await this.db.select({ id: schema.genres.id }).from(schema.genres).where(inArray(schema.genres.id, genreIds));
+      const notPrivateOnlyGenre = sql`(
+        NOT EXISTS (SELECT 1 FROM ${schema.bookGenres} WHERE ${schema.bookGenres.genreId} = ${schema.genres.id})
+        OR EXISTS (
+          SELECT 1
+          FROM ${schema.bookGenres}
+          JOIN ${schema.books} ON ${schema.books.id} = ${schema.bookGenres.bookId}
+          JOIN ${schema.libraries} ON ${schema.libraries.id} = ${schema.books.libraryId}
+          WHERE ${schema.bookGenres.genreId} = ${schema.genres.id} AND ${schema.libraries.mangaOwnerId} IS NULL
+        )
+      )`;
+      const existing = await this.db
+        .select({ id: schema.genres.id })
+        .from(schema.genres)
+        .where(and(inArray(schema.genres.id, genreIds), notPrivateOnlyGenre));
       const existingSet = new Set(existing.map((r) => r.id));
       const missing = genreIds.filter((id) => !existingSet.has(id));
       if (missing.length > 0) {

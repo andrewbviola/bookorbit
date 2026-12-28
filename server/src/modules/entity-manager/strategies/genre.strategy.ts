@@ -20,7 +20,6 @@ export class GenreStrategy extends JunctionEntityStrategy {
   protected readonly rawTableName = 'genres';
   protected readonly rawJunctionTable = 'book_genres';
   protected readonly rawEntityIdCol = 'genre_id';
-  protected readonly hasCascade = true;
 
   constructor(@Inject(DB) db: Db) {
     super(db);

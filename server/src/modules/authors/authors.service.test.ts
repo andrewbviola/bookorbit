@@ -52,6 +52,7 @@ describe('AuthorsService', () => {
     mergeAuthors: vi.fn(),
     deleteAuthors: vi.fn(),
     findRelatedLibraryIds: vi.fn(),
+    findPrivateOnlyAuthorIdByName: vi.fn(),
     findByIdForEnrichment: vi.fn(),
     updateAuthorDescriptionIfEmpty: vi.fn(),
     countAuthors: vi.fn(),
@@ -133,6 +134,7 @@ describe('AuthorsService', () => {
     coverStore.versionsFor.mockResolvedValue(new Map());
     libraryService.findAccessibleLibraryIds.mockResolvedValue([1, 2]);
     libraryService.findEditableLibraryIds.mockResolvedValue([1, 2]);
+    authorsRepo.findPrivateOnlyAuthorIdByName.mockResolvedValue(null);
     authorImageStorage.getThumbnailUrlIfExists.mockResolvedValue(null);
     authorImageStorage.getImageUrlIfExists.mockResolvedValue(null);
     enrichmentOrchestrator.schedule.mockResolvedValue(1);
@@ -219,6 +221,21 @@ describe('AuthorsService', () => {
 
     await expect(service.update(reqUser(), 20, { name: 'Renamed' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(authorsRepo.updateAuthorById).not.toHaveBeenCalled();
+  });
+
+  it('update absorbs a private-only author already holding the new name', async () => {
+    authorsRepo.findVisibleAuthorIds.mockResolvedValue([20]);
+    authorsRepo.findRelatedLibraryIds.mockResolvedValue([1]);
+    authorsRepo.findPrivateOnlyAuthorIdByName.mockResolvedValue(77);
+    authorsRepo.updateAuthorById.mockResolvedValue({ id: 20 });
+    authorsRepo.findById.mockResolvedValue({ id: 20, name: 'Taken', sortName: null, description: null, bookCount: 4, lastAddedAt: null });
+
+    await service.update(reqUser(), 20, { name: 'Taken' });
+
+    expect(authorsRepo.findPrivateOnlyAuthorIdByName).toHaveBeenCalledWith('Taken');
+    expect(authorsRepo.mergeAuthors).toHaveBeenCalledExactlyOnceWith(20, [77]);
+    expect(authorImageStorage.deleteAuthorDir).toHaveBeenCalledExactlyOnceWith(77);
+    expect(authorsRepo.mergeAuthors.mock.invocationCallOrder[0]).toBeLessThan(authorsRepo.updateAuthorById.mock.invocationCallOrder[0]!);
   });
 
   it('update normalizes author names and blank optional fields', async () => {

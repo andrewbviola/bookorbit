@@ -9,6 +9,7 @@ import * as schema from '../../db/schema';
 import { authorEnrichmentQueue, authors, bookAuthors } from '../../db/schema';
 import { microseconds } from '../jobs/job-keyset';
 import { AUTHOR_ENRICHMENT_REASONS, AuthorEnrichmentReason } from './author-enrichment-reasons';
+import { authorHasBooks, authorUsedByShared } from './private-manga-authors';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -117,7 +118,7 @@ export class AuthorEnrichmentRepository {
       const rows = await this.db
         .selectDistinct({ authorId: bookAuthors.authorId })
         .from(bookAuthors)
-        .where(sql`${bookAuthors.authorId} > ${cursorAuthorId}`)
+        .where(and(sql`${bookAuthors.authorId} > ${cursorAuthorId}`, authorUsedByShared(bookAuthors.authorId)))
         .orderBy(asc(bookAuthors.authorId))
         .limit(resolvedBatchSize);
 
@@ -182,7 +183,7 @@ export class AuthorEnrichmentRepository {
         .selectDistinct({ authorId: bookAuthors.authorId })
         .from(bookAuthors)
         .innerJoin(authors, eq(authors.id, bookAuthors.authorId))
-        .where(and(eligibility, sql`${bookAuthors.authorId} > ${cursorAuthorId}`))
+        .where(and(eligibility, sql`${bookAuthors.authorId} > ${cursorAuthorId}`, authorUsedByShared(bookAuthors.authorId)))
         .orderBy(asc(bookAuthors.authorId))
         .limit(resolvedBatchSize);
 
@@ -207,7 +208,7 @@ export class AuthorEnrichmentRepository {
       .select({ total: sql<number>`count(distinct ${bookAuthors.authorId})::int` })
       .from(bookAuthors)
       .innerJoin(authors, eq(authors.id, bookAuthors.authorId))
-      .where(eligibility);
+      .where(and(eligibility, authorUsedByShared(bookAuthors.authorId)));
     return Number(row?.total ?? 0);
   }
 
@@ -379,6 +380,10 @@ export class AuthorEnrichmentRepository {
 
   async getFailedItems(page: number, limit: number): Promise<{ items: AuthorEnrichmentFailedItem[]; total: number }> {
     const offset = (page - 1) * limit;
+    const listedFailures = and(
+      eq(authorEnrichmentQueue.status, 'failed'),
+      or(authorUsedByShared(authorEnrichmentQueue.authorId), sql`NOT ${authorHasBooks(authorEnrichmentQueue.authorId)}`),
+    );
     const [rows, totalRows] = await Promise.all([
       this.db
         .select({
@@ -390,11 +395,11 @@ export class AuthorEnrichmentRepository {
         })
         .from(authorEnrichmentQueue)
         .leftJoin(authors, eq(authors.id, authorEnrichmentQueue.authorId))
-        .where(eq(authorEnrichmentQueue.status, 'failed'))
+        .where(listedFailures)
         .orderBy(asc(authorEnrichmentQueue.updatedAt))
         .limit(limit)
         .offset(offset),
-      this.db.select({ cnt: count() }).from(authorEnrichmentQueue).where(eq(authorEnrichmentQueue.status, 'failed')),
+      this.db.select({ cnt: count() }).from(authorEnrichmentQueue).where(listedFailures),
     ]);
     return {
       items: rows.map((r) => ({

@@ -772,7 +772,10 @@ export class UserRepository {
 
   async findExistingLibraryIds(libraryIds: number[]): Promise<number[]> {
     if (libraryIds.length === 0) return [];
-    const rows = await this.db.select({ id: schema.libraries.id }).from(schema.libraries).where(inArray(schema.libraries.id, libraryIds));
+    const rows = await this.db
+      .select({ id: schema.libraries.id })
+      .from(schema.libraries)
+      .where(and(inArray(schema.libraries.id, libraryIds), isNull(schema.libraries.mangaOwnerId)));
     return rows.map((r) => r.id);
   }
 

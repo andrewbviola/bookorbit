@@ -1,4 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { vi } from 'vitest';
 
 import { AuthorStrategy } from './author.strategy';
@@ -9,11 +11,15 @@ vi.mock('../../../db/book-author-sort-key', () => ({
 
 import { refreshPrimaryAuthorSortNamesForBooks } from '../../../db/book-author-sort-key';
 
+function renderWhere(value: unknown): string {
+  return new PgDialect().sqlToQuery(value as SQL).sql;
+}
+
 function makeStrategy(db: Record<string, unknown> = {}, deps: Record<string, unknown> = {}) {
   const authorsRepo = {
     updateAuthorById: vi.fn().mockResolvedValue(undefined),
     mergeAuthors: vi.fn().mockResolvedValue(undefined),
-    deleteAuthors: vi.fn().mockResolvedValue(undefined),
+    deleteAuthors: vi.fn().mockResolvedValue([]),
     ...(deps.authorsRepo as object | undefined),
   };
   const authorImageStorage = {
@@ -236,7 +242,7 @@ describe('AuthorStrategy', () => {
     }
 
     it('rejects merging authors that are used outside the accessible libraries', async () => {
-      const execute = vi.fn().mockResolvedValue({ rows: [{ '?column?': 1 }] });
+      const execute = vi.fn().mockResolvedValue({ rows: [{ isShared: true, isOutsideScope: true }] });
       const authorsRepo = { mergeAuthors: vi.fn() };
       const strategy = makeStrategy({ execute }, { authorsRepo });
 
@@ -499,6 +505,46 @@ describe('AuthorStrategy', () => {
       expect(result.mergedEntityId).toBe(99);
     });
 
+    it('absorbs private-only authors holding the name without reporting them', async () => {
+      const entityFrom = makeSelectChain([{ name: 'Old Name' }]).from;
+      const existingAuthorWhere = vi.fn().mockResolvedValue([
+        { id: 1, name: 'New  Name' },
+        { id: 99, name: 'New Name' },
+      ]);
+      const existingAuthorFrom = vi.fn().mockReturnValue({ where: existingAuthorWhere });
+      const select = vi.fn().mockReturnValueOnce({ from: entityFrom }).mockReturnValueOnce({ from: existingAuthorFrom });
+      const execute = vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ isShared: true, isOutsideScope: false }] })
+        .mockResolvedValueOnce({ rows: [{ id: 99 }] });
+      const authorsRepo = { updateAuthorById: vi.fn().mockResolvedValue(undefined), mergeAuthors: vi.fn().mockResolvedValue(undefined) };
+      const authorImageStorage = { deleteAuthorDir: vi.fn().mockResolvedValue(undefined) };
+
+      const strategy = makeStrategy({ select, execute }, { authorsRepo, authorImageStorage });
+      vi.spyOn(strategy, 'merge');
+      vi.spyOn(strategy, 'findAffectedBookIds').mockResolvedValue([7]);
+
+      const result = await strategy.rename({ entityId: 1, newName: 'New Name', userId: 5, libraryIds: [2] });
+
+      expect(strategy.merge).not.toHaveBeenCalled();
+      expect(authorsRepo.mergeAuthors).toHaveBeenCalledExactlyOnceWith(1, [99]);
+      expect(authorImageStorage.deleteAuthorDir).toHaveBeenCalledExactlyOnceWith(99);
+      expect(authorsRepo.updateAuthorById).toHaveBeenCalledWith(1, { name: 'New Name' });
+      expect(result).toEqual({ oldName: 'Old Name', affectedBookIds: [7], wasImplicitMerge: false });
+    });
+
+    it('reports a guessed id used only by private manga as missing', async () => {
+      const execute = vi.fn().mockResolvedValue({ rows: [{ isShared: false, isOutsideScope: false }] });
+      const select = vi.fn();
+      const strategy = makeStrategy({ execute, select });
+
+      await expect(strategy.rename({ entityId: 1, newName: 'New Name', userId: 5, libraryIds: [2] })).rejects.toEqual(
+        new NotFoundException('Author not found'),
+      );
+
+      expect(select).not.toHaveBeenCalled();
+    });
+
     it('updates author name and returns wasImplicitMerge false when no conflict', async () => {
       const entityLimit = vi.fn().mockResolvedValue([{ name: 'Old Name' }]);
       const entityWhere = vi.fn().mockReturnValue({ limit: entityLimit });
@@ -568,6 +614,7 @@ describe('AuthorStrategy', () => {
       const result = await strategy.deleteEntity({ entityId: 1, mode: 'soft', libraryIds: [] });
 
       expect(deleteFrom).toHaveBeenCalledTimes(1);
+      expect(renderWhere(deleteWhere.mock.calls[0]![0])).toContain('private_library.manga_owner_id IS NOT NULL');
       expect(refreshPrimaryAuthorSortNamesForBooks).toHaveBeenCalledWith(expect.anything(), [10, 20]);
       expect(authorsRepo.deleteAuthors).not.toHaveBeenCalled();
       expect(result).toEqual({ name: 'Tolkien', affectedBookIds: [10, 20] });
@@ -589,7 +636,7 @@ describe('AuthorStrategy', () => {
         return { from: affectedFrom };
       });
 
-      const authorsRepo = { updateAuthorById: vi.fn(), mergeAuthors: vi.fn(), deleteAuthors: vi.fn().mockResolvedValue(undefined) };
+      const authorsRepo = { updateAuthorById: vi.fn(), mergeAuthors: vi.fn(), deleteAuthors: vi.fn().mockResolvedValue([2]) };
       const authorImageStorage = { promoteImage: vi.fn(), deleteAuthorDir: vi.fn().mockResolvedValue(undefined) };
 
       const strategy = makeStrategy({ select, selectDistinct }, { authorsRepo, authorImageStorage });
@@ -599,6 +646,17 @@ describe('AuthorStrategy', () => {
       expect(authorsRepo.deleteAuthors).toHaveBeenCalledWith([2]);
       expect(authorImageStorage.deleteAuthorDir).toHaveBeenCalledWith(2);
       expect(result).toEqual({ name: 'Lewis', affectedBookIds: [30] });
+    });
+
+    it('hard mode keeps the photo when a private manga book still uses the author', async () => {
+      const { select } = makeSelectChain([{ name: 'Lewis' }]);
+      const authorImageStorage = { deleteAuthorDir: vi.fn() };
+      const strategy = makeStrategy({ select }, { authorImageStorage });
+      vi.spyOn(strategy, 'findAffectedBookIds').mockResolvedValue([30]);
+
+      await expect(strategy.deleteEntity({ entityId: 2, mode: 'hard', libraryIds: [1] })).resolves.toEqual({ name: 'Lewis', affectedBookIds: [30] });
+
+      expect(authorImageStorage.deleteAuthorDir).not.toHaveBeenCalled();
     });
   });
 
@@ -618,6 +676,7 @@ describe('AuthorStrategy', () => {
       const affectedWhere = vi.fn().mockResolvedValue([{ bookId: 5 }]);
       const affectedFrom = vi.fn().mockReturnValue({ where: affectedWhere });
       const selectDistinct = vi.fn().mockReturnValue({ from: affectedFrom });
+      const privateBookId = 90;
 
       let outerSelectIdx = 0;
       const select = vi.fn().mockImplementation(() => {
@@ -635,7 +694,10 @@ describe('AuthorStrategy', () => {
       const txSelectFrom = vi.fn().mockReturnValue({ where: txExistingWhere });
       const txSelect = vi.fn().mockReturnValue({ from: txSelectFrom });
 
-      const txBookRowsWhere = vi.fn().mockResolvedValue([{ bookId: 5, displayOrder: 0 }]);
+      const txBookRowsWhere = vi.fn().mockResolvedValue([
+        { bookId: 5, displayOrder: 0 },
+        { bookId: privateBookId, displayOrder: 0 },
+      ]);
       const txBookRowsFrom = vi.fn().mockReturnValue({ where: txBookRowsWhere });
 
       let txSelectIdx = 0;
@@ -668,6 +730,7 @@ describe('AuthorStrategy', () => {
       expect(txInsertValues).toHaveBeenNthCalledWith(2, { name: 'New B' });
       expect(txDeleteWhere).toHaveBeenCalledTimes(2);
       expect(authorImageStorage.deleteAuthorDir).toHaveBeenCalledWith(1);
+      expect(refreshPrimaryAuthorSortNamesForBooks).toHaveBeenLastCalledWith(tx, [5, privateBookId]);
       expect(result.originalName).toBe('Old Author');
       expect(result.affectedBookIds).toEqual([5]);
     });
@@ -787,6 +850,7 @@ describe('AuthorStrategy', () => {
       const strategy = makeStrategy({ selectDistinct });
 
       await expect(strategy.findAffectedBookIds([1, 2])).resolves.toEqual([10, 20]);
+      expect(renderWhere(where.mock.calls[0]![0])).toContain('private_library.manga_owner_id IS NOT NULL');
     });
   });
 
