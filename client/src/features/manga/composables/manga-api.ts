@@ -78,6 +78,10 @@ export function installExtension(id: number, pkgName: string): Promise<MangaRepo
   return apiJson(`${ADMIN}/${id}/install`, jsonBody('POST', { pkgName }), 'mangaRepositories.errors.install')
 }
 
+export function uninstallExtension(id: number, pkgName: string): Promise<MangaRepositoryAdmin> {
+  return apiJson(`${ADMIN}/${id}/uninstall`, jsonBody('POST', { pkgName }), 'mangaRepositories.errors.uninstall')
+}
+
 export function fetchExtensions(
   id: number,
   request: { page: number; limit: number; search: string },

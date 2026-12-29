@@ -1,7 +1,15 @@
 import { ref, shallowRef } from 'vue'
 import type { CreateMangaRepository, MangaRepositoryAdmin, UpdateMangaRepository } from '@bookorbit/types'
 import { adminErrorText } from '../lib/errors'
-import { createRepository, deleteRepository, fetchRepositoryAdmins, installExtension, refreshRepository, updateRepository } from './manga-api'
+import {
+  createRepository,
+  deleteRepository,
+  fetchRepositoryAdmins,
+  installExtension,
+  refreshRepository,
+  uninstallExtension,
+  updateRepository,
+} from './manga-api'
 
 export type RepositoryResult = { ok: true; repository: MangaRepositoryAdmin } | { ok: false; message: string }
 
@@ -56,6 +64,10 @@ export function useMangaRepositoryAdmin() {
     return change(() => installExtension(id, pkgName), 'mangaRepositories.errors.install')
   }
 
+  function uninstall(id: number, pkgName: string) {
+    return change(() => uninstallExtension(id, pkgName), 'mangaRepositories.errors.uninstall')
+  }
+
   /** Null once it is gone, otherwise why it is not. */
   async function disconnect(id: number): Promise<string | null> {
     try {
@@ -67,5 +79,5 @@ export function useMangaRepositoryAdmin() {
     }
   }
 
-  return { repositories, loading, loadError, load, create, update, refresh, install, disconnect }
+  return { repositories, loading, loadError, load, create, update, refresh, install, uninstall, disconnect }
 }

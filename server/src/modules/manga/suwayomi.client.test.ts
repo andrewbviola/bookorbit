@@ -231,6 +231,31 @@ describe('SuwayomiClient', () => {
     });
   });
 
+  describe('uninstall', () => {
+    const pkgName = 'eu.kanade.tachiyomi.extension.en.alpha';
+
+    it('uninstalls by package name', async () => {
+      answer({ data: { updateExtension: { extension: { pkgName, isInstalled: false } } } });
+
+      await expect(client.uninstall(target, pkgName)).resolves.toBeUndefined();
+      expect(sent().variables).toEqual({ pkgName });
+    });
+
+    it.each([
+      [null, NotFoundException],
+      [{ pkgName, isInstalled: true }, BadGatewayException],
+    ])('fails when Suwayomi answers %j', async (result, expected) => {
+      answer({ data: { updateExtension: { extension: result } } });
+
+      await expect(client.uninstall(target, pkgName)).rejects.toBeInstanceOf(expected);
+    });
+
+    it.each(['', 'alpha', '../alpha.beta', 'a.b"c'])('refuses the package name %j without a request', async (name) => {
+      await expect(client.uninstall(target, name)).rejects.toBeInstanceOf(BadRequestException);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   describe('browse', () => {
     it.each([
       ['popular', 'POPULAR', null],

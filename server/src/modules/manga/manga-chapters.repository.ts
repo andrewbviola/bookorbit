@@ -98,6 +98,18 @@ export class MangaChaptersRepository {
     return last?.startPage != null && last.pageCount ? last.startPage + last.pageCount : null;
   }
 
+  async flatStats(bookId: number): Promise<{ knownChapters: number; knownPages: number; unknownChapters: number }> {
+    const [row] = await this.db
+      .select({
+        knownChapters: sql<number>`count(*) filter (where ${chapters.pageCount} is not null)::int`,
+        knownPages: sql<number>`coalesce(sum(${chapters.pageCount}), 0)::int`,
+        unknownChapters: sql<number>`count(*) filter (where ${chapters.pageCount} is null)::int`,
+      })
+      .from(chapters)
+      .where(eq(chapters.bookId, bookId));
+    return row ?? { knownChapters: 0, knownPages: 0, unknownChapters: 0 };
+  }
+
   async recordLength(userId: number, book: MangaBook, id: number, pageCount: number) {
     return this.db.transaction(async (tx) => {
       const [series] = await tx

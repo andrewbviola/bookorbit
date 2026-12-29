@@ -152,9 +152,9 @@ export class MangaRepositoriesService {
       this.remember(id, items);
     }
     const q = query.q?.toLowerCase();
-    const filtered = q
-      ? items.filter((extension) => [extension.name, extension.lang, extension.pkgName].some((v) => v.toLowerCase().includes(q)))
-      : items;
+    const filtered = (
+      q ? items.filter((extension) => [extension.name, extension.lang, extension.pkgName].some((v) => v.toLowerCase().includes(q))) : [...items]
+    ).sort((a, b) => Number(b.installed) - Number(a.installed));
     const offset = (query.page - 1) * query.limit;
     return { items: filtered.slice(offset, offset + query.limit), total: filtered.length };
   }
@@ -172,6 +172,23 @@ export class MangaRepositoriesService {
           if (!items.some((item) => item.pkgName === pkgName && item.installed))
             throw new ServiceUnavailableException('Suwayomi has not installed this extension yet. Refresh the repository to check again.');
         }
+      }
+      this.remember(id, items);
+      return { sources: installedSources(items) };
+    });
+  }
+
+  uninstall(id: number, pkgName: string): Promise<MangaRepositoryAdmin> {
+    return this.mutate(id, 'uninstall', async (row) => {
+      const target = this.target(row);
+      let items = await this.client.extensions(target, row.indexUrl);
+      const extension = items.find((item) => item.pkgName === pkgName);
+      if (!extension) throw new NotFoundException('This extension is not part of the repository');
+      if (extension.installed) {
+        await this.client.uninstall(target, pkgName);
+        items = await this.client.extensions(target, row.indexUrl);
+        if (items.some((item) => item.pkgName === pkgName && item.installed))
+          throw new ServiceUnavailableException('Suwayomi has not removed this extension yet. Refresh the repository to check again.');
       }
       this.remember(id, items);
       return { sources: installedSources(items) };

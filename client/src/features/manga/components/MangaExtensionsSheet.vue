@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Download, Loader2, Search } from '@lucide/vue'
+import { Check, Download, Loader2, Search, Trash2 } from '@lucide/vue'
 import type { MangaExtension, MangaRepositoryAdmin } from '@bookorbit/types'
 import LoadErrorPanel from '@/components/LoadErrorPanel.vue'
 import PaginationNav from '@/components/PaginationNav.vue'
@@ -11,47 +11,69 @@ import { useMangaExtensions } from '../composables/useMangaExtensions'
 import { mangaLanguageLabel } from '../lib/sources'
 import MangaAdultBadge from './MangaAdultBadge.vue'
 
+type PendingAction = { extension: MangaExtension; action: 'install' | 'uninstall' }
+
 const props = defineProps<{
   repository: MangaRepositoryAdmin
   /** Answers with what went wrong, or null once the extension is in. */
   install: (extension: MangaExtension) => Promise<string | null>
+  /** Answers with what went wrong, or null once the extension is gone. */
+  uninstall: (extension: MangaExtension) => Promise<string | null>
 }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 const { items, total, page, totalPages, search, loading, error, load, goToPage } = useMangaExtensions(computed(() => props.repository.id))
-const pending = ref<MangaExtension | null>(null)
-const installing = ref(false)
-const installError = ref<string | null>(null)
+const pending = ref<PendingAction | null>(null)
+const busy = ref(false)
+const actionError = ref<string | null>(null)
 const list = useTemplateRef<HTMLElement>('list')
 const confirmBar = useTemplateRef<HTMLElement>('confirmBar')
 
+const confirmHeading = computed(() => {
+  const current = pending.value
+  if (!current) return ''
+  if (current.action === 'uninstall') {
+    return t(busy.value ? 'mangaRepositories.extensions.removing' : 'mangaRepositories.extensions.removeConfirm', { name: current.extension.name })
+  }
+  return t(busy.value ? 'mangaRepositories.extensions.installing' : 'mangaRepositories.extensions.confirm', { name: current.extension.name })
+})
+
+const confirmBody = computed(() => {
+  const current = pending.value
+  if (!current) return ''
+  if (current.action === 'uninstall') {
+    return t(props.repository.enabled ? 'mangaRepositories.extensions.removeConsequenceVisible' : 'mangaRepositories.extensions.removeConsequence')
+  }
+  return t(props.repository.enabled ? 'mangaRepositories.extensions.consequenceVisible' : 'mangaRepositories.extensions.consequence')
+})
+
 /** Asked in the footer, as every settings sheet does: a dialog here would slide the list away. */
-async function ask(extension: MangaExtension) {
-  installError.value = null
-  pending.value = extension
+async function ask(extension: MangaExtension, action: 'install' | 'uninstall') {
+  actionError.value = null
+  pending.value = { extension, action }
   await nextTick()
   confirmBar.value?.querySelector('button')?.focus()
 }
 
-async function cancelInstall() {
-  const asked = pending.value
+async function cancelPending() {
+  const asked = pending.value?.extension
   pending.value = null
   await nextTick()
   list.value?.querySelector<HTMLElement>(`[data-extension="${CSS.escape(asked?.pkgName ?? '')}"] button`)?.focus()
 }
 
-async function confirmInstall() {
-  const extension = pending.value
-  if (!extension || installing.value) return
-  installing.value = true
+async function confirmPending() {
+  const current = pending.value
+  if (!current || busy.value) return
+  busy.value = true
   try {
-    installError.value = await props.install(extension)
+    actionError.value = current.action === 'uninstall' ? await props.uninstall(current.extension) : await props.install(current.extension)
   } finally {
-    installing.value = false
+    busy.value = false
     pending.value = null
   }
-  if (!installError.value) await load()
+  if (!actionError.value) await load()
   await nextTick()
   list.value?.focus()
 }
@@ -70,7 +92,7 @@ function close() {
     open
     :title="t('mangaRepositories.extensions.title', { name: repository.name })"
     :description="t('mangaRepositories.extensions.description')"
-    :busy="installing"
+    :busy="busy"
     @cancel="close"
   >
     <div class="relative shrink-0">
@@ -87,7 +109,7 @@ function close() {
         data-testid="manga-extension-search"
       />
     </div>
-    <p v-if="installError" role="alert" class="settings-error-state shrink-0 break-words">{{ installError }}</p>
+    <p v-if="actionError" role="alert" class="settings-error-state shrink-0 break-words">{{ actionError }}</p>
 
     <div ref="list" tabindex="-1" class="-mt-2 min-h-0 flex-1 overflow-y-auto outline-none" :aria-busy="loading">
       <LoadErrorPanel v-if="error" :message="error" @retry="load" />
@@ -116,16 +138,27 @@ function close() {
               <span class="min-w-0 font-mono break-all">{{ extension.pkgName }}</span>
             </p>
           </div>
-          <span v-if="extension.installed" class="flex shrink-0 items-center gap-1 text-xs font-medium text-success">
-            <Check class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.extensions.installed') }}
-          </span>
+          <div v-if="extension.installed" class="flex shrink-0 items-center gap-2">
+            <span class="flex items-center gap-1 text-xs font-medium text-success">
+              <Check class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.extensions.installed') }}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              :disabled="busy"
+              :aria-label="t('mangaRepositories.extensions.removeName', { name: extension.name })"
+              @click="ask(extension, 'uninstall')"
+            >
+              <Trash2 aria-hidden="true" />{{ t('mangaRepositories.extensions.remove') }}
+            </Button>
+          </div>
           <Button
             v-else
             size="sm"
             variant="outline"
-            :disabled="installing"
+            :disabled="busy"
             :aria-label="t('mangaRepositories.extensions.installName', { name: extension.name })"
-            @click="ask(extension)"
+            @click="ask(extension, 'install')"
           >
             <Download aria-hidden="true" />{{ t('mangaRepositories.extensions.install') }}
           </Button>
@@ -136,18 +169,16 @@ function close() {
     <template #footer="{ requestClose }">
       <div v-if="pending" ref="confirmBar" class="flex flex-wrap items-center gap-3" data-testid="manga-install-confirm">
         <p role="alert" class="min-w-0 flex-1 basis-56 text-xs">
-          <span class="font-medium text-foreground">{{
-            t(installing ? 'mangaRepositories.extensions.installing' : 'mangaRepositories.extensions.confirm', { name: pending.name })
-          }}</span>
-          <span class="ms-1 text-muted-foreground">{{
-            t(repository.enabled ? 'mangaRepositories.extensions.consequenceVisible' : 'mangaRepositories.extensions.consequence')
-          }}</span>
+          <span class="font-medium text-foreground">{{ confirmHeading }}</span>
+          <span class="ms-1 text-muted-foreground">{{ confirmBody }}</span>
         </p>
         <div class="ms-auto flex shrink-0 items-center gap-2">
-          <Button size="sm" :disabled="installing" @click="confirmInstall">
-            <Loader2 v-if="installing" class="motion-safe:animate-spin" aria-hidden="true" />{{ t('mangaRepositories.extensions.install') }}
+          <Button size="sm" :variant="pending.action === 'uninstall' ? 'destructive' : 'default'" :disabled="busy" @click="confirmPending">
+            <Loader2 v-if="busy" class="motion-safe:animate-spin" aria-hidden="true" />{{
+              t(pending.action === 'uninstall' ? 'mangaRepositories.extensions.remove' : 'mangaRepositories.extensions.install')
+            }}
           </Button>
-          <Button size="sm" variant="outline" :disabled="installing" @click="cancelInstall">{{ t('common.cancel') }}</Button>
+          <Button size="sm" variant="outline" :disabled="busy" @click="cancelPending">{{ t('common.cancel') }}</Button>
         </div>
       </div>
       <div v-else class="flex flex-wrap items-center justify-between gap-3">

@@ -12,6 +12,10 @@ import { mangaOperation } from './manga-operation';
 import { MangaRepositoriesService } from './manga-repositories.service';
 import { SuwayomiClient, type SuwayomiTarget } from './suwayomi.client';
 
+const FLAT_INDEX_SYNC_MAX = 5;
+const MAX_FLAT_JUMP_CHAPTERS = 10;
+const DEFAULT_ESTIMATED_CHAPTER_PAGES = 20;
+
 @Injectable()
 export class MangaReaderService {
   private readonly logger = new Logger(MangaReaderService.name);
@@ -34,7 +38,7 @@ export class MangaReaderService {
 
   async info(fileId: number, user: RequestUser, chapterMode: boolean, chapterId?: number): Promise<ComicPageCountResponse> {
     const book = await this.file(fileId, user);
-    if (!chapterMode && chapterId === undefined) return { pageCount: await this.flatCount(user.id, book) };
+    if (!chapterMode && chapterId === undefined) return { pageCount: await this.flatPageCount(user.id, book) };
     const chapter = chapterId === undefined ? await this.chapters.resume(book, user.id) : await this.chapters.byId(book.bookId, chapterId);
     const current = await this.withLength(user.id, book, chapter);
     const { id, ordinal, name, number, scanlator, startPage } = current;
@@ -65,10 +69,9 @@ export class MangaReaderService {
     let chapter = await this.chapters.atPage(book.bookId, pageIndex);
     if (chapter.pageCount === null) {
       chapter = await this.withLength(user.id, book, chapter);
-      if (pageIndex >= chapter.startPage! + chapter.pageCount!) {
-        await this.flatCount(user.id, book);
-        chapter = await this.chapters.atPage(book.bookId, pageIndex);
-      }
+    }
+    if (pageIndex >= chapter.startPage! + chapter.pageCount!) {
+      chapter = await this.indexUntilPage(user.id, book, chapter, pageIndex);
     }
     return this.chapterPage(user.id, book, chapter, pageIndex - chapter.startPage!);
   }
@@ -112,6 +115,44 @@ export class MangaReaderService {
       if (this.listingCache.get(key)?.paths === paths) this.listingCache.delete(key);
     });
     return paths;
+  }
+
+  private async flatPageCount(userId: number, book: MangaBook): Promise<number> {
+    const exact = await this.chapters.total(book);
+    if (exact !== null) return exact;
+    const stats = await this.chapters.flatStats(book.bookId);
+    if (stats.unknownChapters <= FLAT_INDEX_SYNC_MAX) return this.flatCount(userId, book);
+    // Indexing hundreds of chapters synchronously exceeds mobile reader timeouts and rate-limits upstream sources.
+    const first = await this.chapters.atPage(book.bookId, 0);
+    if (first.pageCount === null) {
+      await this.withLength(userId, book, first);
+    }
+    const updated = await this.chapters.flatStats(book.bookId);
+    const avgPerChapter =
+      updated.knownChapters > 0
+        ? Math.max(10, Math.min(40, Math.round(updated.knownPages / updated.knownChapters)))
+        : DEFAULT_ESTIMATED_CHAPTER_PAGES;
+    return updated.knownPages + updated.unknownChapters * avgPerChapter;
+  }
+
+  private async indexUntilPage(userId: number, book: MangaBook, startChapter: MangaChapterRow, pageIndex: number): Promise<MangaChapterRow> {
+    let current = startChapter;
+    let fetched = 0;
+    while (pageIndex >= current.startPage! + current.pageCount!) {
+      if (current.ordinal >= book.chapterCount - 1) throw new NotFoundException('Page out of range');
+      if (fetched >= MAX_FLAT_JUMP_CHAPTERS) {
+        throw new ServiceUnavailableException('That page is too far ahead to load in one jump. Move closer or use the chapter reader.');
+      }
+      const next = await this.chapters.atPage(book.bookId, current.startPage! + current.pageCount!);
+      if (next.id === current.id) throw new NotFoundException('Page out of range');
+      if (next.pageCount === null) {
+        fetched++;
+        current = await this.withLength(userId, book, next);
+      } else {
+        current = next;
+      }
+    }
+    return current;
   }
 
   private async flatCount(userId: number, book: MangaBook) {

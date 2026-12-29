@@ -270,7 +270,7 @@ describe('Manga repository settings', () => {
       const wrapper = await open()
       await press('Extensions of Main')
       expect(row('Dex').text()).toContain('Installed')
-      expect(row('Dex').find('button').exists()).toBe(false)
+      expect(row('Dex').find('button[aria-label="Remove Dex"]').exists()).toBe(true)
       expect(row('Night').text()).toContain('Adult content')
 
       await press('Install Night')
@@ -287,6 +287,44 @@ describe('Manga repository settings', () => {
       expect(mocks.success).toHaveBeenCalledWith('Night installed')
       expect(row('Night').text()).toContain('Installed')
       expect(wrapper.text()).toContain('2 sources')
+    })
+
+    it('removes an installed extension after confirmation and updates the repository sources', async () => {
+      answer = (method, url) => {
+        if (method !== 'POST' || url !== `${ADMIN}/1/uninstall`) return undefined
+        extensions = {
+          ...extensions,
+          items: extensions.items.map((item) => (item.pkgName === 'org.example.dex' ? { ...item, installed: false } : item)),
+        }
+        return response(200, mangaRepositoryAdmin({ sources: [] }))
+      }
+      const wrapper = await open()
+      await press('Extensions of Main')
+
+      await press('Remove Dex')
+      const confirm = () => dialog().find('[data-testid="manga-install-confirm"]')
+      expect(confirm().text()).toContain('Remove Dex?')
+      expect(confirm().text()).toContain('Existing entries and already saved pages stay')
+      await press('Cancel', confirm())
+      expect(sent('POST')).toEqual([])
+      expect(document.activeElement).toBe(button('Remove Dex').element)
+
+      await press('Remove Dex')
+      await press('Remove', confirm())
+      expect(sent('POST')).toEqual([[`${ADMIN}/1/uninstall`, { pkgName: 'org.example.dex' }]])
+      expect(mocks.success).toHaveBeenCalledWith('Dex removed')
+      expect(row('Dex').text()).not.toContain('Installed')
+      expect(wrapper.text()).toContain('No sources yet')
+    })
+
+    it('says why a remove failed and lets it be tried again', async () => {
+      answer = (method) => (method === 'POST' ? response(503, { message: 'Suwayomi has not removed this extension yet.' }) : undefined)
+      await open()
+      await press('Extensions of Main')
+      await press('Remove Dex')
+      await press('Remove', dialog().get('[data-testid="manga-install-confirm"]'))
+      expect(dialog().get('[role="alert"]').text()).toBe('The extension could not be removed. Suwayomi has not removed this extension yet.')
+      expect(button('Remove Dex').attributes('disabled')).toBeUndefined()
     })
 
     it('says why an install failed and lets it be tried again', async () => {

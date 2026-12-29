@@ -52,6 +52,9 @@ const FETCH_EXTENSIONS = `mutation FetchExtensions {
 const INSTALL_EXTENSION = `mutation InstallExtension($pkgName: String!) {
   updateExtension(input: { id: $pkgName, patch: { install: true } }) { extension { pkgName isInstalled } }
 }`;
+const UNINSTALL_EXTENSION = `mutation UninstallExtension($pkgName: String!) {
+  updateExtension(input: { id: $pkgName, patch: { uninstall: true } }) { extension { pkgName isInstalled } }
+}`;
 const BROWSE = `mutation Browse($source: LongString!, $type: FetchSourceMangaType!, $page: Int!, $query: String) {
   fetchSourceManga(input: { source: $source, type: $type, page: $page, query: $query }) {
     hasNextPage
@@ -151,6 +154,21 @@ export class SuwayomiClient {
         if (payload.extension.isInstalled !== true) throw new BadGatewayException('Suwayomi did not install the extension');
       },
       () => 'installed=true',
+    );
+  }
+
+  async uninstall(target: SuwayomiTarget, pkgName: string): Promise<void> {
+    if (!isPackageName(pkgName)) throw new BadRequestException('Extension package name is invalid');
+    await this.track(
+      'manga.uninstall_extension',
+      `pkgName=${pkgName}`,
+      async () => {
+        const payload = await call(target, UNINSTALL_EXTENSION, 'updateExtension', { pkgName }, INSTALL_TIMEOUT_MS);
+        if (payload.extension === null) throw new NotFoundException('Extension not found on Suwayomi');
+        if (!isRecord(payload.extension)) throw invalidResponse();
+        if (payload.extension.isInstalled !== false) throw new BadGatewayException('Suwayomi did not remove the extension');
+      },
+      () => 'installed=false',
     );
   }
 

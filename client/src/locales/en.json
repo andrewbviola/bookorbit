@@ -22109,7 +22109,14 @@
       "confirm": "Install {name}?",
       "consequence": "Its code runs on your Suwayomi server, so only install what you trust.",
       "consequenceVisible": "Its code runs on your Suwayomi server, so only install what you trust. Readers see its sources right away.",
-      "done": "{name} installed"
+      "done": "{name} installed",
+      "remove": "Remove",
+      "removeName": "Remove {name}",
+      "removing": "Removing {name}",
+      "removeConfirm": "Remove {name}?",
+      "removeConsequence": "Its sources will be removed from Suwayomi. Readers keep their entries and already saved pages, but cannot fetch more.",
+      "removeConsequenceVisible": "Readers will no longer see its sources. Existing entries and already saved pages stay, but cannot fetch more.",
+      "removed": "{name} removed"
     },
     "errors": {
       "load": "The manga repositories could not be loaded.",
@@ -22117,6 +22124,7 @@
       "save": "The changes could not be saved.",
       "refresh": "The sources could not be refreshed.",
       "install": "The extension could not be installed.",
+      "uninstall": "The extension could not be removed.",
       "disconnect": "The repository could not be disconnected.",
       "extensions": "The extensions could not be loaded.",
       "withDetail": "{summary} {detail}"

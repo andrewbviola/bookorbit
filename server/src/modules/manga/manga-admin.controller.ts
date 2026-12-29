@@ -54,6 +54,13 @@ export class MangaAdminController {
     return this.repositories.refresh(id, dto.pkgName);
   }
 
+  @Post(':id/uninstall')
+  @HttpCode(HttpStatus.OK)
+  @audit('Removed a manga extension from Suwayomi')
+  uninstall(@Param('id', ParseIntPipe) id: number, @Body() dto: InstallMangaExtensionDto) {
+    return this.repositories.uninstall(id, dto.pkgName);
+  }
+
   @Post(':id/refresh')
   @HttpCode(HttpStatus.OK)
   @audit('Refreshed a manga repository')

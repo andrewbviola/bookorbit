@@ -20,7 +20,7 @@ const { t } = useI18n()
 const { hasPermission } = usePermissions()
 const canManage = computed(() => hasPermission(Permission.ManageAppSettings))
 const canManageUsers = computed(() => hasPermission(Permission.ManageUsers))
-const { repositories, loading, loadError, load, create, update, refresh, install, disconnect } = useMangaRepositoryAdmin()
+const { repositories, loading, loadError, load, create, update, refresh, install, uninstall, disconnect } = useMangaRepositoryAdmin()
 
 /** `new` while connecting one, an id while editing one. */
 const editor = ref<'new' | number | null>(null)
@@ -123,6 +123,14 @@ async function handleInstall(extension: MangaExtension): Promise<string | null> 
   toast.success(t('mangaRepositories.extensions.done', { name: extension.name }))
   return null
 }
+
+async function handleUninstall(extension: MangaExtension): Promise<string | null> {
+  if (extensionsId.value === null) return null
+  const result = await uninstall(extensionsId.value, extension.pkgName)
+  if (!result.ok) return result.message
+  toast.success(t('mangaRepositories.extensions.removed', { name: extension.name }))
+  return null
+}
 </script>
 
 <template>
@@ -206,6 +214,13 @@ async function handleInstall(extension: MangaExtension): Promise<string | null> 
       @disconnect="handleDisconnect"
       @cancel="closeEditor"
     />
-    <MangaExtensionsSheet v-if="extensionsOf" :key="extensionsOf.id" :repository="extensionsOf" :install="handleInstall" @close="closeExtensions" />
+    <MangaExtensionsSheet
+      v-if="extensionsOf"
+      :key="extensionsOf.id"
+      :repository="extensionsOf"
+      :install="handleInstall"
+      :uninstall="handleUninstall"
+      @close="closeExtensions"
+    />
   </div>
 </template>
