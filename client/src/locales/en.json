@@ -22145,7 +22145,12 @@
       "removeConfirm": "Remove {name}?",
       "removeConsequence": "Its sources will be removed from Suwayomi. Readers keep their entries and already saved pages, but cannot fetch more.",
       "removeConsequenceVisible": "Readers will no longer see its sources. Existing entries and already saved pages stay, but cannot fetch more.",
-      "removed": "{name} removed"
+      "removed": "{name} removed",
+      "configureName": "Configure {name}",
+      "adminOnly": "Hide from non-admin users",
+      "adminOnlyHint": "Only administrators can browse and add titles from this extension.",
+      "libraryNameHint": "Leave blank to inherit the repository setting or use each reader's main manga library.",
+      "settingsSaved": "{name} settings saved"
     },
     "errors": {
       "load": "The manga repositories could not be loaded.",
@@ -22154,6 +22159,7 @@
       "refresh": "The sources could not be refreshed.",
       "install": "The extension could not be installed.",
       "uninstall": "The extension could not be removed.",
+      "extensionSettings": "The extension settings could not be saved.",
       "disconnect": "The repository could not be disconnected.",
       "extensions": "The extensions could not be loaded.",
       "withDetail": "{summary} {detail}"

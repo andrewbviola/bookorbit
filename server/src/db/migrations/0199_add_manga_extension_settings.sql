@@ -1,0 +1,1 @@
+ALTER TABLE "manga_repositories" ADD COLUMN "extension_settings" jsonb DEFAULT '{}'::jsonb NOT NULL;

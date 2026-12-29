@@ -1,4 +1,4 @@
-import type { MangaSource, MangaSplitMode } from '@bookorbit/types';
+import type { MangaExtensionSettings, MangaSource, MangaSplitMode } from '@bookorbit/types';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -33,6 +33,7 @@ export const mangaRepositories = pgTable(
     adminOnly: boolean('admin_only').notNull().default(false),
     libraryName: varchar('library_name', { length: 100 }),
     hideFromRecents: boolean('hide_from_recents').notNull().default(false),
+    extensionSettings: jsonb('extension_settings').$type<Record<string, MangaExtensionSettings>>().notNull().default({}),
     sources: jsonb('sources').$type<MangaSource[]>().notNull().default([]),
     createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true })

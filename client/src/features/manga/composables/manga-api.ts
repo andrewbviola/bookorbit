@@ -10,6 +10,7 @@ import type {
   MangaRepositoryAdmin,
   MangaRepositoryInfo,
   MangaTitleDetail,
+  UpdateMangaExtensionSettings,
   UpdateMangaRepository,
 } from '@bookorbit/types'
 import { apiJson, apiSend, jsonBody } from '@/lib/api-json'
@@ -81,6 +82,10 @@ export function installExtension(id: number, pkgName: string): Promise<MangaRepo
 
 export function uninstallExtension(id: number, pkgName: string): Promise<MangaRepositoryAdmin> {
   return apiJson(`${ADMIN}/${id}/uninstall`, jsonBody('POST', { pkgName }), 'mangaRepositories.errors.uninstall')
+}
+
+export function updateExtensionSettings(id: number, payload: UpdateMangaExtensionSettings): Promise<MangaRepositoryAdmin> {
+  return apiJson(`${ADMIN}/${id}/extensions`, jsonBody('PATCH', payload), 'mangaRepositories.errors.extensionSettings')
 }
 
 export function fetchExtensions(

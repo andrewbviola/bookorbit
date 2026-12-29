@@ -343,6 +343,36 @@ describe('Manga repository settings', () => {
       expect(button('Remove Dex').attributes('disabled')).toBeUndefined()
     })
 
+    it('configures per-extension visibility and separate library placement', async () => {
+      answer = (method, url, body) => {
+        if (method !== 'PATCH' || url !== `${ADMIN}/1/extensions`) return undefined
+        const settings = { adminOnly: body.adminOnly, libraryName: body.libraryName, hideFromRecents: body.hideFromRecents }
+        extensions = {
+          ...extensions,
+          items: extensions.items.map((item) => (item.pkgName === 'org.example.dex' ? { ...item, settings } : item)),
+        }
+        return response(200, mangaRepositoryAdmin({ extensionSettings: { 'org.example.dex': settings } }))
+      }
+      await open()
+      await press('Extensions of Main')
+      await press('Configure Dex')
+      const panel = dialog().get('[data-testid="manga-extension-settings"]')
+      expect(panel.get('#manga-extension-hide-recents').attributes('disabled')).toBeDefined()
+      await panel.get('#manga-extension-admin-only').trigger('click')
+      await panel.get('#manga-extension-library-name').setValue('18+ Manga')
+      expect(panel.get('#manga-extension-hide-recents').attributes('disabled')).toBeUndefined()
+      await panel.get('#manga-extension-hide-recents').trigger('click')
+      await panel.get('[data-testid="manga-extension-settings-save"]').trigger('click')
+      await flushPromises()
+      expect(sent('PATCH')).toEqual([
+        [`${ADMIN}/1/extensions`, { pkgName: 'org.example.dex', adminOnly: true, libraryName: '18+ Manga', hideFromRecents: true }],
+      ])
+      expect(mocks.success).toHaveBeenCalledWith('Dex settings saved')
+      expect(row('Dex').text()).toContain('Admins only')
+      expect(row('Dex').text()).toContain('Library: 18+ Manga')
+      expect(row('Dex').text()).toContain('Hidden from recents')
+    })
+
     it('says why an install failed and lets it be tried again', async () => {
       answer = (method) => (method === 'POST' ? response(503, { message: 'Suwayomi has not installed this extension yet.' }) : undefined)
       await open()

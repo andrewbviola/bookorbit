@@ -1,3 +1,13 @@
+export interface MangaExtensionSettings {
+  adminOnly?: boolean;
+  libraryName?: string | null;
+  hideFromRecents?: boolean;
+}
+
+export interface UpdateMangaExtensionSettings extends MangaExtensionSettings {
+  pkgName: string;
+}
+
 /** Suwayomi source IDs are signed 64-bit values and must stay strings in JavaScript. */
 export interface MangaSource {
   id: string;
@@ -5,6 +15,7 @@ export interface MangaSource {
   lang: string;
   supportsLatest: boolean;
   nsfw: boolean;
+  pkgName?: string;
 }
 
 export interface MangaExtension {
@@ -14,6 +25,7 @@ export interface MangaExtension {
   installed: boolean;
   nsfw: boolean;
   sources: MangaSource[];
+  settings?: MangaExtensionSettings;
 }
 
 export interface MangaRepositoryInfo {
@@ -31,6 +43,7 @@ export interface MangaRepositoryAdmin extends MangaRepositoryInfo {
   adminOnly: boolean;
   libraryName: string | null;
   hideFromRecents: boolean;
+  extensionSettings?: Record<string, MangaExtensionSettings>;
 }
 
 export interface CreateMangaRepository {

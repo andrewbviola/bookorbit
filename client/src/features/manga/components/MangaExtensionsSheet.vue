@@ -1,17 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Download, Loader2, Search, Trash2 } from '@lucide/vue'
-import type { MangaExtension, MangaRepositoryAdmin } from '@bookorbit/types'
+import { Check, Download, EyeOff, Folder, Loader2, Lock, Search, SlidersHorizontal, Trash2 } from '@lucide/vue'
+import type { MangaExtension, MangaRepositoryAdmin, UpdateMangaExtensionSettings } from '@bookorbit/types'
 import LoadErrorPanel from '@/components/LoadErrorPanel.vue'
 import PaginationNav from '@/components/PaginationNav.vue'
 import { Button } from '@/components/ui/button'
 import SettingsEditorSheet from '@/features/settings/components/SettingsEditorSheet.vue'
+import SettingsToggleField from '@/features/settings/components/SettingsToggleField.vue'
 import { useMangaExtensions } from '../composables/useMangaExtensions'
+import { MANGA_REPOSITORY_LIBRARY_NAME_MAX } from '../lib/repository-form'
 import { mangaLanguageLabel } from '../lib/sources'
 import MangaAdultBadge from './MangaAdultBadge.vue'
 
 type PendingAction = { extension: MangaExtension; action: 'install' | 'uninstall' }
+interface ExtensionDraft {
+  pkgName: string
+  extension: MangaExtension
+  adminOnly: boolean
+  libraryName: string
+  hideFromRecents: boolean
+}
 
 const props = defineProps<{
   repository: MangaRepositoryAdmin
@@ -19,16 +28,21 @@ const props = defineProps<{
   install: (extension: MangaExtension) => Promise<string | null>
   /** Answers with what went wrong, or null once the extension is gone. */
   uninstall: (extension: MangaExtension) => Promise<string | null>
+  /** Answers with what went wrong, or null once the extension settings are saved. */
+  configure: (extension: MangaExtension, payload: UpdateMangaExtensionSettings) => Promise<string | null>
 }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 const { items, total, page, totalPages, search, loading, error, load, goToPage } = useMangaExtensions(computed(() => props.repository.id))
 const pending = ref<PendingAction | null>(null)
+const editing = ref<ExtensionDraft | null>(null)
 const busy = ref(false)
 const actionError = ref<string | null>(null)
 const list = useTemplateRef<HTMLElement>('list')
 const confirmBar = useTemplateRef<HTMLElement>('confirmBar')
+
+const editingHasLibrary = computed(() => (editing.value?.libraryName.trim().length ?? 0) > 0)
 
 const confirmHeading = computed(() => {
   const current = pending.value
@@ -51,16 +65,61 @@ const confirmBody = computed(() => {
 /** Asked in the footer, as every settings sheet does: a dialog here would slide the list away. */
 async function ask(extension: MangaExtension, action: 'install' | 'uninstall') {
   actionError.value = null
+  editing.value = null
   pending.value = { extension, action }
   await nextTick()
   confirmBar.value?.querySelector('button')?.focus()
 }
 
+function toggleConfigure(extension: MangaExtension) {
+  actionError.value = null
+  pending.value = null
+  if (editing.value?.pkgName === extension.pkgName) {
+    editing.value = null
+    return
+  }
+  const current = extension.settings
+  editing.value = {
+    pkgName: extension.pkgName,
+    extension,
+    adminOnly: current?.adminOnly === true,
+    libraryName: current?.libraryName ?? '',
+    hideFromRecents: current?.hideFromRecents === true,
+  }
+}
+
+function cancelConfigure() {
+  editing.value = null
+}
+
+async function saveConfigure() {
+  const draft = editing.value
+  if (!draft || busy.value) return
+  busy.value = true
+  actionError.value = null
+  const libraryName = draft.libraryName.trim() || null
+  try {
+    actionError.value = await props.configure(draft.extension, {
+      pkgName: draft.pkgName,
+      adminOnly: draft.adminOnly,
+      libraryName,
+      hideFromRecents: libraryName ? draft.hideFromRecents : false,
+    })
+  } finally {
+    busy.value = false
+  }
+  if (!actionError.value) {
+    editing.value = null
+    await load()
+  }
+}
+
 async function cancelPending() {
-  const asked = pending.value?.extension
+  const asked = pending.value
   pending.value = null
   await nextTick()
-  list.value?.querySelector<HTMLElement>(`[data-extension="${CSS.escape(asked?.pkgName ?? '')}"] button`)?.focus()
+  const selector = asked ? `[data-extension="${CSS.escape(asked.extension.pkgName)}"] button[data-action="${asked.action}"]` : ''
+  if (selector) list.value?.querySelector<HTMLElement>(selector)?.focus()
 }
 
 async function confirmPending() {
@@ -124,44 +183,118 @@ function close() {
           v-for="extension in items"
           :key="extension.pkgName"
           :data-extension="extension.pkgName"
-          class="flex items-center gap-3 py-2.5"
+          class="flex flex-col gap-2.5 py-2.5"
           data-testid="manga-extension"
         >
-          <div class="min-w-0 flex-1">
-            <p class="flex min-w-0 items-center gap-2">
-              <span class="settings-label truncate">{{ extension.name }}</span>
-              <MangaAdultBadge v-if="extension.nsfw" :label="t('mangaRepositories.extensions.adultLabel')" />
-            </p>
-            <p class="settings-hint flex flex-wrap gap-x-2">
-              <span>{{ mangaLanguageLabel(extension.lang) }}</span>
-              <span v-if="extension.sources.length">{{ t('mangaRepositories.extensions.sources', { count: extension.sources.length }) }}</span>
-              <span class="min-w-0 font-mono break-all">{{ extension.pkgName }}</span>
-            </p>
-          </div>
-          <div v-if="extension.installed" class="flex shrink-0 items-center gap-2">
-            <span class="flex items-center gap-1 text-xs font-medium text-success">
-              <Check class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.extensions.installed') }}
-            </span>
+          <div class="flex items-center gap-3">
+            <div class="min-w-0 flex-1">
+              <p class="flex min-w-0 items-center gap-2">
+                <span class="settings-label truncate">{{ extension.name }}</span>
+                <MangaAdultBadge v-if="extension.nsfw" :label="t('mangaRepositories.extensions.adultLabel')" />
+              </p>
+              <p class="settings-hint flex flex-wrap gap-x-2">
+                <span>{{ mangaLanguageLabel(extension.lang) }}</span>
+                <span v-if="extension.sources.length">{{ t('mangaRepositories.extensions.sources', { count: extension.sources.length }) }}</span>
+                <span class="min-w-0 font-mono break-all">{{ extension.pkgName }}</span>
+              </p>
+              <ul
+                v-if="
+                  extension.installed && (extension.settings?.adminOnly || extension.settings?.libraryName || extension.settings?.hideFromRecents)
+                "
+                class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground"
+              >
+                <li v-if="extension.settings?.adminOnly" class="flex items-center gap-1">
+                  <Lock class="size-3" aria-hidden="true" />{{ t('mangaRepositories.row.adminOnly') }}
+                </li>
+                <li v-if="extension.settings?.libraryName" class="flex items-center gap-1">
+                  <Folder class="size-3" aria-hidden="true" />{{
+                    t('mangaRepositories.row.separateLibrary', { name: extension.settings.libraryName })
+                  }}
+                </li>
+                <li v-if="extension.settings?.hideFromRecents" class="flex items-center gap-1">
+                  <EyeOff class="size-3" aria-hidden="true" />{{ t('mangaRepositories.row.hiddenFromRecents') }}
+                </li>
+              </ul>
+            </div>
+            <div v-if="extension.installed" class="flex shrink-0 items-center gap-1.5">
+              <span class="flex items-center gap-1 text-xs font-medium text-success max-sm:hidden">
+                <Check class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.extensions.installed') }}
+              </span>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                :disabled="busy"
+                :aria-label="t('mangaRepositories.extensions.configureName', { name: extension.name })"
+                :aria-expanded="editing?.pkgName === extension.pkgName"
+                @click="toggleConfigure(extension)"
+              >
+                <SlidersHorizontal aria-hidden="true" />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                :disabled="busy"
+                data-action="uninstall"
+                :aria-label="t('mangaRepositories.extensions.removeName', { name: extension.name })"
+                @click="ask(extension, 'uninstall')"
+              >
+                <Trash2 aria-hidden="true" />{{ t('mangaRepositories.extensions.remove') }}
+              </Button>
+            </div>
             <Button
+              v-else
               size="sm"
               variant="outline"
               :disabled="busy"
-              :aria-label="t('mangaRepositories.extensions.removeName', { name: extension.name })"
-              @click="ask(extension, 'uninstall')"
+              data-action="install"
+              :aria-label="t('mangaRepositories.extensions.installName', { name: extension.name })"
+              @click="ask(extension, 'install')"
             >
-              <Trash2 aria-hidden="true" />{{ t('mangaRepositories.extensions.remove') }}
+              <Download aria-hidden="true" />{{ t('mangaRepositories.extensions.install') }}
             </Button>
           </div>
-          <Button
-            v-else
-            size="sm"
-            variant="outline"
-            :disabled="busy"
-            :aria-label="t('mangaRepositories.extensions.installName', { name: extension.name })"
-            @click="ask(extension, 'install')"
+
+          <div
+            v-if="editing && editing.pkgName === extension.pkgName"
+            class="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3"
+            data-testid="manga-extension-settings"
           >
-            <Download aria-hidden="true" />{{ t('mangaRepositories.extensions.install') }}
-          </Button>
+            <SettingsToggleField
+              v-model="editing.adminOnly"
+              input-id="manga-extension-admin-only"
+              :label="t('mangaRepositories.extensions.adminOnly')"
+              :brief="t('mangaRepositories.extensions.adminOnlyHint')"
+            />
+            <div class="flex flex-col gap-1">
+              <label for="manga-extension-library-name" class="text-xs font-medium text-foreground">
+                {{ t('mangaRepositories.editor.libraryName') }}
+              </label>
+              <input
+                id="manga-extension-library-name"
+                v-model="editing.libraryName"
+                class="settings-control text-sm"
+                autocomplete="off"
+                :placeholder="t('mangaRepositories.editor.libraryNamePlaceholder')"
+                :maxlength="MANGA_REPOSITORY_LIBRARY_NAME_MAX"
+              />
+              <p class="text-[11px] text-muted-foreground">{{ t('mangaRepositories.extensions.libraryNameHint') }}</p>
+            </div>
+            <SettingsToggleField
+              v-model="editing.hideFromRecents"
+              input-id="manga-extension-hide-recents"
+              :disabled="!editingHasLibrary"
+              :label="t('mangaRepositories.editor.hideFromRecents')"
+              :brief="
+                t(editingHasLibrary ? 'mangaRepositories.editor.hideFromRecentsHint' : 'mangaRepositories.editor.hideFromRecentsRequiresLibrary')
+              "
+            />
+            <div class="flex items-center justify-end gap-2">
+              <Button size="sm" variant="outline" :disabled="busy" @click="cancelConfigure">{{ t('common.cancel') }}</Button>
+              <Button size="sm" :disabled="busy" data-testid="manga-extension-settings-save" @click="saveConfigure">
+                <Loader2 v-if="busy" class="motion-safe:animate-spin" aria-hidden="true" />{{ t('common.save') }}
+              </Button>
+            </div>
+          </div>
         </li>
       </ul>
     </div>

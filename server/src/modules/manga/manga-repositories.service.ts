@@ -7,14 +7,15 @@ import type { RequestUser } from '../../common/types/request-user';
 import { ensureSafeUrl } from '../../common/utils/ssrf.utils';
 import { bookRequestConfig } from '../../config/config';
 import type { MangaRepositoryRow } from '../../db/schema';
-import type { CreateMangaRepositoryDto, MangaPageDto, UpdateMangaRepositoryDto } from './dto/manga.dto';
+import type { CreateMangaRepositoryDto, MangaPageDto, UpdateMangaExtensionSettingsDto, UpdateMangaRepositoryDto } from './dto/manga.dto';
 import { canAccessAdminMangaRepositories } from './manga-access';
+import { normalizeExtensionSettingsEntry, normalizeMangaLibraryName, resolveEffectiveSourceSettings } from './manga-extension-settings';
 import { mangaOperation } from './manga-operation';
 import { MAX_MANGA_REPOSITORIES, MangaRepositoriesRepository } from './manga-repositories.repository';
 import { SuwayomiClient, type SuwayomiTarget } from './suwayomi.client';
 
 function view(row: MangaRepositoryRow): MangaRepositoryAdmin {
-  const { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, adminOnly, libraryName, hideFromRecents, sources } = row;
+  const { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, adminOnly, libraryName, hideFromRecents, extensionSettings, sources } = row;
   return {
     id,
     name,
@@ -25,21 +26,19 @@ function view(row: MangaRepositoryRow): MangaRepositoryAdmin {
     adminOnly,
     libraryName,
     hideFromRecents,
+    extensionSettings,
     sources,
     hasAuthorization: !!row.authorizationEnc,
   };
-}
-
-function normalizeLibraryName(value?: string | null): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
 }
 
 function installedSources(extensions: MangaExtension[]): MangaSource[] {
   const byId = new Map<string, MangaSource>();
   for (const extension of extensions) {
     if (!extension.installed) continue;
-    for (const source of extension.sources) byId.set(source.id, { ...source, nsfw: source.nsfw || extension.nsfw });
+    for (const source of extension.sources) {
+      byId.set(source.id, { ...source, nsfw: source.nsfw || extension.nsfw, pkgName: extension.pkgName });
+    }
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.lang.localeCompare(b.lang));
 }
@@ -74,8 +73,17 @@ export class MangaRepositoriesService {
     return (await this.repo.list()).map(view);
   }
 
-  listEnabled(user: RequestUser): Promise<MangaRepositoryInfo[]> {
-    return this.repo.listEnabled(canAccessAdminMangaRepositories(user));
+  async listEnabled(user: RequestUser): Promise<MangaRepositoryInfo[]> {
+    const isAdmin = canAccessAdminMangaRepositories(user);
+    const rows = await this.repo.listEnabled(isAdmin);
+    if (isAdmin) return rows.map(({ id, name, sources }) => ({ id, name, sources }));
+    return rows
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        sources: row.sources.filter((source) => !resolveEffectiveSourceSettings(row, source).adminOnly),
+      }))
+      .filter((row, index) => rows[index].sources.length === 0 || row.sources.length > 0);
   }
 
   async require(id: number): Promise<MangaRepositoryRow> {
@@ -87,7 +95,8 @@ export class MangaRepositoriesService {
   async source(repositoryId: number, sourceId: string, user?: RequestUser) {
     const row = await this.require(repositoryId);
     const source = row.sources.find((s) => s.id === sourceId);
-    if (!row.enabled || !source || (row.adminOnly && user && !canAccessAdminMangaRepositories(user))) {
+    const effective = source ? resolveEffectiveSourceSettings(row, source) : null;
+    if (!row.enabled || !source || !effective || (effective.adminOnly && user && !canAccessAdminMangaRepositories(user))) {
       throw new NotFoundException('Manga source is unavailable');
     }
     return { row, source, target: this.target(row) };
@@ -124,7 +133,7 @@ export class MangaRepositoriesService {
           if (baseUrl.length + indexUrl.length > 2400) throw new BadRequestException('Repository URLs are too long');
           if (await this.repo.findLocation(baseUrl, indexUrl)) throw new ConflictException('This manga repository is already connected');
           if ((await this.repo.list()).length >= MAX_MANGA_REPOSITORIES) throw new ConflictException('Manga repository limit reached');
-          const libraryName = normalizeLibraryName(dto.libraryName);
+          const libraryName = normalizeMangaLibraryName(dto.libraryName);
           const values = {
             name: dto.name,
             baseUrl,
@@ -152,7 +161,7 @@ export class MangaRepositoriesService {
   async update(id: number, dto: UpdateMangaRepositoryDto): Promise<MangaRepositoryAdmin> {
     return this.mutate(id, 'update', async (row) => {
       if (Object.values(dto).every((value) => value === undefined)) throw new BadRequestException('Specify a repository setting to change');
-      const nextLibraryName = dto.libraryName === undefined ? row.libraryName : normalizeLibraryName(dto.libraryName);
+      const nextLibraryName = dto.libraryName === undefined ? row.libraryName : normalizeMangaLibraryName(dto.libraryName);
       const nextHideFromRecents = nextLibraryName ? (dto.hideFromRecents ?? row.hideFromRecents) : false;
       const patch: Partial<MangaRepositoryRow> = {
         name: dto.name,
@@ -193,7 +202,11 @@ export class MangaRepositoriesService {
       q ? items.filter((extension) => [extension.name, extension.lang, extension.pkgName].some((v) => v.toLowerCase().includes(q))) : [...items]
     ).sort((a, b) => Number(b.installed) - Number(a.installed));
     const offset = (query.page - 1) * query.limit;
-    return { items: filtered.slice(offset, offset + query.limit), total: filtered.length };
+    const pageItems = filtered.slice(offset, offset + query.limit).map((extension) => {
+      const settings = row.extensionSettings[extension.pkgName];
+      return settings ? { ...extension, settings } : extension;
+    });
+    return { items: pageItems, total: filtered.length };
   }
 
   refresh(id: number, pkgName?: string): Promise<MangaRepositoryAdmin> {
@@ -228,7 +241,37 @@ export class MangaRepositoriesService {
           throw new ServiceUnavailableException('Suwayomi has not removed this extension yet. Refresh the repository to check again.');
       }
       this.remember(id, items);
-      return { sources: installedSources(items) };
+      const nextSettings = { ...row.extensionSettings };
+      delete nextSettings[pkgName];
+      return { sources: installedSources(items), extensionSettings: nextSettings };
+    });
+  }
+
+  updateExtensionSettings(id: number, dto: UpdateMangaExtensionSettingsDto): Promise<MangaRepositoryAdmin> {
+    return this.mutate(id, 'extension_settings', async (row) => {
+      const existing = row.extensionSettings[dto.pkgName] ?? {};
+      const merged = {
+        adminOnly: dto.adminOnly ?? existing.adminOnly ?? false,
+        libraryName: dto.libraryName === undefined ? (existing.libraryName ?? null) : dto.libraryName,
+        hideFromRecents: dto.hideFromRecents ?? existing.hideFromRecents ?? false,
+      };
+      const normalized = normalizeExtensionSettingsEntry(merged);
+      const nextSettings = { ...row.extensionSettings };
+      if (normalized) nextSettings[dto.pkgName] = normalized;
+      else delete nextSettings[dto.pkgName];
+
+      let sources: MangaSource[] | undefined;
+      if (row.sources.some((source) => !source.pkgName)) {
+        const cached = this.extensionsCache.get(id);
+        const items = cached && cached.expiresAt > Date.now() ? cached.items : await this.client.extensions(this.target(row), row.indexUrl);
+        this.remember(id, items);
+        sources = installedSources(items);
+      }
+
+      if (normalized?.libraryName) {
+        await this.repo.syncBucketHideFromRecents(normalized.libraryName.toLowerCase(), normalized.hideFromRecents === true);
+      }
+      return { extensionSettings: nextSettings, ...(sources ? { sources } : {}) };
     });
   }
 

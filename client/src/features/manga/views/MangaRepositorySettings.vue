@@ -4,7 +4,14 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { Info, Library, Loader2, Plus } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { Permission, type CreateMangaRepository, type MangaExtension, type MangaRepositoryAdmin, type UpdateMangaRepository } from '@bookorbit/types'
+import {
+  Permission,
+  type CreateMangaRepository,
+  type MangaExtension,
+  type MangaRepositoryAdmin,
+  type UpdateMangaExtensionSettings,
+  type UpdateMangaRepository,
+} from '@bookorbit/types'
 import LoadErrorPanel from '@/components/LoadErrorPanel.vue'
 import { Button } from '@/components/ui/button'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
@@ -20,7 +27,8 @@ const { t } = useI18n()
 const { hasPermission } = usePermissions()
 const canManage = computed(() => hasPermission(Permission.ManageAppSettings))
 const canManageUsers = computed(() => hasPermission(Permission.ManageUsers))
-const { repositories, loading, loadError, load, create, update, refresh, install, uninstall, disconnect } = useMangaRepositoryAdmin()
+const { repositories, loading, loadError, load, create, update, refresh, install, uninstall, configureExtension, disconnect } =
+  useMangaRepositoryAdmin()
 
 /** `new` while connecting one, an id while editing one. */
 const editor = ref<'new' | number | null>(null)
@@ -131,6 +139,14 @@ async function handleUninstall(extension: MangaExtension): Promise<string | null
   toast.success(t('mangaRepositories.extensions.removed', { name: extension.name }))
   return null
 }
+
+async function handleConfigureExtension(extension: MangaExtension, payload: UpdateMangaExtensionSettings): Promise<string | null> {
+  if (extensionsId.value === null) return null
+  const result = await configureExtension(extensionsId.value, payload)
+  if (!result.ok) return result.message
+  toast.success(t('mangaRepositories.extensions.settingsSaved', { name: extension.name }))
+  return null
+}
 </script>
 
 <template>
@@ -220,6 +236,7 @@ async function handleUninstall(extension: MangaExtension): Promise<string | null
       :repository="extensionsOf"
       :install="handleInstall"
       :uninstall="handleUninstall"
+      :configure="handleConfigureExtension"
       @close="closeExtensions"
     />
   </div>

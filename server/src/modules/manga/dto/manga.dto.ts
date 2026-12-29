@@ -1,4 +1,11 @@
-import type { AddMangaTitleOptions, CreateMangaRepository, MangaBrowseMode, MangaSplitMode, UpdateMangaRepository } from '@bookorbit/types';
+import type {
+  AddMangaTitleOptions,
+  CreateMangaRepository,
+  MangaBrowseMode,
+  MangaSplitMode,
+  UpdateMangaExtensionSettings,
+  UpdateMangaRepository,
+} from '@bookorbit/types';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
@@ -70,6 +77,23 @@ export class InstallMangaExtensionDto {
   @MaxLength(255)
   @Matches(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/)
   pkgName!: string;
+}
+
+export class UpdateMangaExtensionSettingsDto extends InstallMangaExtensionDto implements UpdateMangaExtensionSettings {
+  @IfProvided()
+  @IsBoolean()
+  adminOnly?: boolean;
+
+  @IfProvided()
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @ValidateIf((_obj, value) => value !== undefined && value !== null)
+  @IsString()
+  @MaxLength(100)
+  libraryName?: string | null;
+
+  @IfProvided()
+  @IsBoolean()
+  hideFromRecents?: boolean;
 }
 
 export class MangaSourceParamsDto {

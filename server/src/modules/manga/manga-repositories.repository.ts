@@ -17,7 +17,15 @@ export class MangaRepositoriesRepository {
 
   listEnabled(includeAdminOnly = false) {
     return this.db
-      .select({ id: mangaRepositories.id, name: mangaRepositories.name, sources: mangaRepositories.sources })
+      .select({
+        id: mangaRepositories.id,
+        name: mangaRepositories.name,
+        sources: mangaRepositories.sources,
+        adminOnly: mangaRepositories.adminOnly,
+        libraryName: mangaRepositories.libraryName,
+        hideFromRecents: mangaRepositories.hideFromRecents,
+        extensionSettings: mangaRepositories.extensionSettings,
+      })
       .from(mangaRepositories)
       .where(
         includeAdminOnly ? eq(mangaRepositories.enabled, true) : and(eq(mangaRepositories.enabled, true), eq(mangaRepositories.adminOnly, false)),

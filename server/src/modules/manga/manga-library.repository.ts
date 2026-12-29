@@ -26,6 +26,7 @@ import {
 import { MetadataService } from '../metadata/metadata.service';
 import type { MangaSourceParamsDto, MangaTitleParamsDto } from './dto/manga.dto';
 import { canAccessAdminMangaRepositories } from './manga-access';
+import { resolveEffectiveSourceSettings } from './manga-extension-settings';
 import { MangaStorage } from './manga-storage';
 import { groupChaptersIntoVolumes, normalizeChaptersPerVolume, planVolumeAdditions } from './manga-volumes';
 import type { SuwayomiChapter, SuwayomiDetails } from './suwayomi.client';
@@ -145,14 +146,18 @@ export class MangaLibraryRepository {
           adminOnly: mangaRepositories.adminOnly,
           libraryName: mangaRepositories.libraryName,
           hideFromRecents: mangaRepositories.hideFromRecents,
+          extensionSettings: mangaRepositories.extensionSettings,
+          sources: mangaRepositories.sources,
         })
         .from(mangaRepositories)
         .where(and(eq(mangaRepositories.id, params.repositoryId), eq(mangaRepositories.enabled, true)))
         .for('share');
-      if (!active || (active.adminOnly && !canAccessAdminMangaRepositories(user))) {
+      const matchedSource = active?.sources.find((s) => s.id === params.sourceId);
+      const effective = active ? resolveEffectiveSourceSettings(active, matchedSource) : null;
+      if (!active || !matchedSource || !effective || (effective.adminOnly && !canAccessAdminMangaRepositories(user))) {
         throw new ConflictException('The repository has been disconnected');
       }
-      const folder = await this.libraryFolder(tx, user, active.libraryName, active.hideFromRecents);
+      const folder = await this.libraryFolder(tx, user, effective.libraryName, effective.hideFromRecents);
 
       if (splitMode === 'volumes') {
         const series = await this.ensureBookSeries(tx, title.title);

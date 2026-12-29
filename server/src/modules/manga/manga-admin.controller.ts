@@ -6,7 +6,13 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ForbidPermission } from '../../common/decorators/forbid-permission.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import type { RequestUser } from '../../common/types/request-user';
-import { CreateMangaRepositoryDto, InstallMangaExtensionDto, MangaPageDto, UpdateMangaRepositoryDto } from './dto/manga.dto';
+import {
+  CreateMangaRepositoryDto,
+  InstallMangaExtensionDto,
+  MangaPageDto,
+  UpdateMangaExtensionSettingsDto,
+  UpdateMangaRepositoryDto,
+} from './dto/manga.dto';
 import { MangaRepositoriesService } from './manga-repositories.service';
 
 const audit = (description: string) => Auditable({ action: AuditAction.AppSettingsUpdate, resource: AuditResource.AppSettings, description });
@@ -59,6 +65,13 @@ export class MangaAdminController {
   @audit('Removed a manga extension from Suwayomi')
   uninstall(@Param('id', ParseIntPipe) id: number, @Body() dto: InstallMangaExtensionDto) {
     return this.repositories.uninstall(id, dto.pkgName);
+  }
+
+  @Patch(':id/extensions')
+  @HttpCode(HttpStatus.OK)
+  @audit('Updated manga extension visibility or library settings')
+  updateExtension(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateMangaExtensionSettingsDto) {
+    return this.repositories.updateExtensionSettings(id, dto);
   }
 
   @Post(':id/refresh')
