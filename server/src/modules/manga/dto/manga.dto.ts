@@ -19,6 +19,21 @@ class MangaConnectionDto {
   @IfProvided()
   @IsBoolean()
   enabled?: boolean;
+
+  @IfProvided()
+  @IsBoolean()
+  adminOnly?: boolean;
+
+  @IfProvided()
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @ValidateIf((_obj, value) => value !== undefined && value !== null)
+  @IsString()
+  @MaxLength(100)
+  libraryName?: string | null;
+
+  @IfProvided()
+  @IsBoolean()
+  hideFromRecents?: boolean;
 }
 
 export class CreateMangaRepositoryDto extends MangaConnectionDto implements CreateMangaRepository {
@@ -115,6 +130,10 @@ export class AddMangaTitleDto implements AddMangaTitleOptions {
   @Min(1)
   @Max(200)
   chaptersPerVolume?: number;
+
+  @IfProvided()
+  @IsBoolean()
+  download?: boolean;
 }
 
 export class RemoveMangaBookQueryDto {

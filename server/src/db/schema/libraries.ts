@@ -25,6 +25,8 @@ export const libraries = pgTable(
   {
     id: serial('id').primaryKey(),
     mangaOwnerId: integer('manga_owner_id').references((): AnyPgColumn => users.id, { onDelete: 'cascade' }),
+    mangaBucketKey: varchar('manga_bucket_key', { length: 120 }).notNull().default(''),
+    hideFromRecents: boolean('hide_from_recents').notNull().default(false),
     name: varchar('name', { length: 255 }).notNull(),
     icon: varchar('icon', { length: 100 }),
     displayOrder: integer('display_order').notNull().default(0),
@@ -100,8 +102,8 @@ export const libraries = pgTable(
       .$onUpdateFn(() => new Date()),
   },
   (t) => [
-    uniqueIndex('libraries_manga_owner_uidx')
-      .on(t.mangaOwnerId)
+    uniqueIndex('libraries_manga_owner_bucket_uidx')
+      .on(t.mangaOwnerId, t.mangaBucketKey)
       .where(sql`${t.mangaOwnerId} is not null`),
     uniqueIndex('libraries_name_lower_uidx').on(sql`lower(${t.name})`),
     check('libraries_display_order_nonnegative_chk', sql`${t.displayOrder} >= 0`),

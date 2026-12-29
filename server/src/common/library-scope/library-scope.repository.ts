@@ -35,9 +35,18 @@ export class LibraryScopeRepository {
     return row?.mangaOwnerId ?? null;
   }
 
-  async findPersonalId(userId: number): Promise<number | null> {
-    const row = await this.db.query.libraries.findFirst({ columns: { id: true }, where: eq(libraries.mangaOwnerId, userId) });
-    return row?.id ?? null;
+  async findPersonalIds(userId: number): Promise<number[]> {
+    const rows = await this.db.select({ id: libraries.id }).from(libraries).where(eq(libraries.mangaOwnerId, userId));
+    return rows.map(({ id }) => id);
+  }
+
+  async findHideFromRecentsIds(libraryIds: readonly number[]): Promise<number[]> {
+    if (libraryIds.length === 0) return [];
+    const rows = await this.db
+      .select({ id: libraries.id })
+      .from(libraries)
+      .where(and(inArray(libraries.id, [...libraryIds]), eq(libraries.hideFromRecents, true)));
+    return rows.map(({ id }) => id);
   }
 
   findGrantedLevels(userId: number, accessLevels?: readonly AccessLevel[], libraryId?: number): Promise<{ id: number; accessLevel: AccessLevel }[]> {

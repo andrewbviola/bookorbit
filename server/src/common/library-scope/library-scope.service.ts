@@ -102,17 +102,22 @@ export class LibraryScopeService {
     return libraryIds.filter((id) => allowed.has(id));
   }
 
+  findHideFromRecentsIds(libraryIds: readonly number[]): Promise<number[]> {
+    return this.repo.findHideFromRecentsIds(libraryIds);
+  }
+
   /** Every visible library with the principal's level in it, in display order. */
   async visibleLevels(user: LibraryScopeSubject): Promise<{ id: number; accessLevel: AccessLevel }[]> {
     const credential = apiKeyCredentialOf(user);
     const ownerIsSuperuser = credential ? credential.ownerIsSuperuser : user.isSuperuser;
     let rows: { id: number; accessLevel: AccessLevel }[];
     if (ownerIsSuperuser) {
-      const [ids, personalId] = await Promise.all([
+      const [ids, personalIds] = await Promise.all([
         this.repo.findAllIds(user.id, false, credential?.libraryIds ?? undefined),
-        this.repo.findPersonalId(user.id),
+        this.repo.findPersonalIds(user.id),
       ]);
-      rows = ids.map((id) => ({ id, accessLevel: id === personalId ? 'viewer' : 'owner' }));
+      const personalSet = new Set(personalIds);
+      rows = ids.map((id) => ({ id, accessLevel: personalSet.has(id) ? 'viewer' : 'owner' }));
     } else {
       rows = await this.repo.findGrantedLevels(user.id);
       if (credential?.libraryIds) {

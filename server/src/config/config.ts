@@ -39,11 +39,13 @@ export const authConfig = registerAs('auth', () => ({
 
 export const storageConfig = registerAs('storage', () => {
   const appDataPath = resolve(process.env.APP_DATA_PATH ?? '/data');
+  const mangaStoragePath = process.env.MANGA_STORAGE_PATH?.trim();
   const bookDockPath = process.env.BOOK_DOCK_PATH?.trim();
   const libraryBrowseRoot = process.env.LIBRARY_BROWSE_ROOT?.trim();
 
   return {
     appDataPath,
+    mangaStoragePath: resolve(mangaStoragePath || join(appDataPath, 'manga')),
     mangaCacheBytes: parsePositiveInteger(process.env.MANGA_CACHE_BYTES, 2 * 1024 ** 3),
     bookDockPath: resolve(bookDockPath || join(appDataPath, 'book-dock')),
     libraryBrowseRoot: resolve(libraryBrowseRoot || '/'),

@@ -11,8 +11,10 @@ import { ReadingAttemptEventsService } from '../user-book-status/reading-attempt
 import { USER_DELETED, UserEventsService, type UserDeletionEvent } from '../user/user-events.service';
 import type { MangaPageDto, MangaTitleParamsDto } from './dto/manga.dto';
 import { assertMangaAccess } from './manga-access';
+import { MangaCacheRepository } from './manga-cache.repository';
 import { MangaCatalogService } from './manga-catalog.service';
 import { MangaChaptersRepository } from './manga-chapters.repository';
+import { MangaDownloadService } from './manga-download.service';
 import { MangaLibraryRepository } from './manga-library.repository';
 import { mangaOperation } from './manga-operation';
 import { MangaStorage } from './manga-storage';
@@ -23,6 +25,8 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly books: MangaLibraryRepository,
     private readonly chapterRepo: MangaChaptersRepository,
+    private readonly cacheRepo: MangaCacheRepository,
+    private readonly downloads: MangaDownloadService,
     private readonly catalog: MangaCatalogService,
     private readonly metadata: MetadataService,
     private readonly covers: BookCoverStore,
@@ -43,8 +47,9 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
 
   async detail(bookId: number, user: RequestUser): Promise<MangaBook> {
     const book = await this.books.owned(user.id, { bookId });
-    const saved = await this.chapterRepo.savedChapter(book, user.id);
+    const [saved, download] = await Promise.all([this.chapterRepo.savedChapter(book, user.id), this.downloads.statusForBook(book)]);
     if (saved) book.currentChapter = { id: saved.id, ordinal: saved.ordinal };
+    book.download = download;
     return book;
   }
 
@@ -72,6 +77,7 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
           const { bookId, createdBookIds } = await this.books.add(user, params, data, options);
           if (createdBookIds.length) {
             await this.populateBookDirsAndCovers(user, params, createdBookIds, data.title.hasCover);
+            if (options.download === true) this.downloads.enqueue(user.id, createdBookIds);
             this.changes.notify({ userId: user.id });
           }
           return this.detail(bookId, user);
@@ -96,6 +102,9 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
         async () => {
           const current = await this.books.owned(user.id, { bookId });
           if (!current.available || current.repositoryId === null) throw new ServiceUnavailableException('The manga source is disconnected');
+          const beforeStats = await this.cacheRepo.bookStats(bookId);
+          const wasDownloaded =
+            (current.chapterCount > 0 && beforeStats.cachedChapters >= current.chapterCount) || this.downloads.isQueuedOrActive(bookId);
           const params: MangaTitleParamsDto = { repositoryId: current.repositoryId, sourceId: current.sourceId, mangaId: current.mangaId };
           const data = await this.catalog.fetch(params, user);
           const result = await this.books.refresh(user, current, data);
@@ -106,6 +115,7 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
             await this.populateBookDirsAndCovers(user, params, result.createdBookIds, data.title.hasCover);
           }
           if (result.addedChapters > 0) {
+            if (wasDownloaded) this.downloads.enqueue(user.id, [...new Set([bookId, ...result.createdBookIds])]);
             this.changes.notify({ userId: user.id });
           }
           const updated = await this.detail(bookId, user);
@@ -129,6 +139,7 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
         async () => {
           const current = await this.books.owned(user.id, { bookId });
           const removedIds = await this.books.remove(user.id, current, scope);
+          this.downloads.cancelBooks(removedIds);
           this.readingAttempts.notifyChanged(user.id);
           this.changes.notify({ userId: user.id });
           await mapWithConcurrency(removedIds, 4, async (id) => {
@@ -174,7 +185,7 @@ export class MangaLibraryService implements OnModuleInit, OnModuleDestroy {
           await this.covers.removeCoverDirectory(Number(entry.name));
           removed++;
         }
-        await rm(root, { recursive: true, force: true });
+        await Promise.all([rm(root, { recursive: true, force: true }), rm(this.storage.userBucketsRoot(userId), { recursive: true, force: true })]);
         return removed;
       },
       (removed) => `books=${removed}`,

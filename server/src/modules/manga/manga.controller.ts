@@ -9,6 +9,7 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import type { RequestUser } from '../../common/types/request-user';
 import { AddMangaTitleDto, MangaBrowseDto, MangaPageDto, MangaSourceParamsDto, MangaTitleParamsDto, RemoveMangaBookQueryDto } from './dto/manga.dto';
 import { MangaCatalogService } from './manga-catalog.service';
+import { MangaDownloadService } from './manga-download.service';
 import { MangaLibraryService } from './manga-library.service';
 
 const titles = 'repositories/:repositoryId/sources/:sourceId/titles';
@@ -22,6 +23,7 @@ export class MangaController {
   constructor(
     private readonly catalog: MangaCatalogService,
     private readonly library: MangaLibraryService,
+    private readonly downloads: MangaDownloadService,
   ) {}
 
   @Get('repositories')
@@ -63,6 +65,23 @@ export class MangaController {
   @HttpCode(HttpStatus.OK)
   refresh(@Param('bookId', ParseIntPipe) bookId: number, @CurrentUser() user: RequestUser) {
     return this.library.refresh(bookId, user);
+  }
+
+  @Get('books/:bookId/download')
+  downloadStatus(@Param('bookId', ParseIntPipe) bookId: number, @CurrentUser() user: RequestUser) {
+    return this.downloads.status(bookId, user);
+  }
+
+  @Post('books/:bookId/download')
+  @HttpCode(HttpStatus.OK)
+  startDownload(@Param('bookId', ParseIntPipe) bookId: number, @CurrentUser() user: RequestUser) {
+    return this.downloads.start(bookId, user);
+  }
+
+  @Delete('books/:bookId/download')
+  @HttpCode(HttpStatus.OK)
+  cancelDownload(@Param('bookId', ParseIntPipe) bookId: number, @CurrentUser() user: RequestUser) {
+    return this.downloads.cancel(bookId, user);
   }
 
   @Delete('books/:bookId')

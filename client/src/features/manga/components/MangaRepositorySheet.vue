@@ -13,6 +13,7 @@ import {
   emptyRepositoryDraft,
   looksPrivate,
   MANGA_REPOSITORY_AUTHORIZATION_MAX,
+  MANGA_REPOSITORY_LIBRARY_NAME_MAX,
   MANGA_REPOSITORY_NAME_MAX,
   MANGA_REPOSITORY_URL_MAX,
   repositoryDraft,
@@ -49,6 +50,7 @@ const errors = computed(() => {
 const needsPrivate = computed(() => !draft.value.allowPrivateAddress && looksPrivate(draft.value.baseUrl))
 const usesLocalhost = computed(() => /^https?:\/\/(?:localhost|127\.|\[::1\])/i.test(draft.value.baseUrl.trim()))
 const keepsHeader = computed(() => props.repository?.hasAuthorization === true && !draft.value.removeAuthorization)
+const hasSeparateLibrary = computed(() => draft.value.libraryName.trim().length > 0)
 
 async function save() {
   attempted.value = true
@@ -228,6 +230,39 @@ function disconnect() {
         input-id="manga-repository-enabled"
         :label="t('mangaRepositories.editor.enabled')"
         :brief="t('mangaRepositories.editor.enabledHint')"
+      />
+      <SettingsToggleField
+        v-model="draft.adminOnly"
+        input-id="manga-repository-admin-only"
+        :label="t('mangaRepositories.editor.adminOnly')"
+        :brief="t('mangaRepositories.editor.adminOnlyHint')"
+      />
+    </SettingsSection>
+
+    <SettingsSection :title="t('mangaRepositories.editor.librarySection')" :brief="t('mangaRepositories.editor.librarySectionBrief')">
+      <SettingsField
+        :label="t('mangaRepositories.editor.libraryName')"
+        input-id="manga-repository-library-name"
+        :brief="t('mangaRepositories.editor.libraryNameHint')"
+      >
+        <template #default="{ describedBy }">
+          <input
+            id="manga-repository-library-name"
+            v-model="draft.libraryName"
+            class="settings-control"
+            autocomplete="off"
+            :placeholder="t('mangaRepositories.editor.libraryNamePlaceholder')"
+            :maxlength="MANGA_REPOSITORY_LIBRARY_NAME_MAX"
+            :aria-describedby="describedBy"
+          />
+        </template>
+      </SettingsField>
+      <SettingsToggleField
+        v-model="draft.hideFromRecents"
+        input-id="manga-repository-hide-recents"
+        :disabled="!hasSeparateLibrary"
+        :label="t('mangaRepositories.editor.hideFromRecents')"
+        :brief="t(hasSeparateLibrary ? 'mangaRepositories.editor.hideFromRecentsHint' : 'mangaRepositories.editor.hideFromRecentsRequiresLibrary')"
       />
     </SettingsSection>
   </SettingsEditorSheet>

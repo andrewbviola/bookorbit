@@ -33,6 +33,38 @@ export class MangaCacheRepository {
     return result.rowCount === 1;
   }
 
+  async bookStats(bookId: number): Promise<{ cachedChapters: number; cachedPages: number; cachedBytes: number }> {
+    const result = await this.db.execute<{ cached_chapters: number; cached_pages: number; cached_bytes: string | number }>(sql`
+      with chapter_cache as (
+        select
+          c.id,
+          c.page_count,
+          count(p.page_index)::int as cached_pages,
+          coalesce(sum(p.bytes), 0)::bigint as cached_bytes
+        from ${mangaChapters} c
+        left join ${pages} p on p.chapter_id = c.id
+        where c.book_id = ${bookId}
+        group by c.id, c.page_count
+      )
+      select
+        count(*) filter (where page_count is not null and cached_pages >= page_count)::int as cached_chapters,
+        coalesce(sum(cached_pages), 0)::int as cached_pages,
+        coalesce(sum(cached_bytes), 0)::bigint as cached_bytes
+      from chapter_cache
+    `);
+    const row = result.rows[0];
+    return {
+      cachedChapters: Number(row?.cached_chapters ?? 0),
+      cachedPages: Number(row?.cached_pages ?? 0),
+      cachedBytes: Number(row?.cached_bytes ?? 0),
+    };
+  }
+
+  async cachedPageIndices(chapterId: number): Promise<Set<number>> {
+    const rows = await this.db.select({ pageIndex: pages.pageIndex }).from(pages).where(eq(pages.chapterId, chapterId));
+    return new Set(rows.map((row) => row.pageIndex));
+  }
+
   // Cache eviction is server-wide. These rows never leave the maintenance process.
   async usage() {
     const [row] = await this.db.select({ bytes: sql<number>`coalesce(sum(${pages.bytes}),0)`.mapWith(Number) }).from(pages);

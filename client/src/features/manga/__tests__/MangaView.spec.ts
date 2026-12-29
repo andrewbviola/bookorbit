@@ -295,7 +295,7 @@ describe('Manga page', () => {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ splitMode: 'single' }),
+            body: JSON.stringify({ splitMode: 'single', download: true }),
           },
         ],
       ])
@@ -329,7 +329,7 @@ describe('Manga page', () => {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ splitMode: 'volumes', chaptersPerVolume: 15 }),
+            body: JSON.stringify({ splitMode: 'volumes', chaptersPerVolume: 15, download: true }),
           },
         ],
       ])

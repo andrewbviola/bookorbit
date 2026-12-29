@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { mangaRepositories } from '../../db/schema';
+import { libraries, mangaRepositories } from '../../db/schema';
 
 export const MAX_MANGA_REPOSITORIES = 50;
 
@@ -15,11 +15,13 @@ export class MangaRepositoriesRepository {
     return this.db.select().from(mangaRepositories).orderBy(mangaRepositories.name, mangaRepositories.id).limit(MAX_MANGA_REPOSITORIES);
   }
 
-  listEnabled() {
+  listEnabled(includeAdminOnly = false) {
     return this.db
       .select({ id: mangaRepositories.id, name: mangaRepositories.name, sources: mangaRepositories.sources })
       .from(mangaRepositories)
-      .where(eq(mangaRepositories.enabled, true))
+      .where(
+        includeAdminOnly ? eq(mangaRepositories.enabled, true) : and(eq(mangaRepositories.enabled, true), eq(mangaRepositories.adminOnly, false)),
+      )
       .orderBy(mangaRepositories.name, mangaRepositories.id)
       .limit(MAX_MANGA_REPOSITORIES);
   }
@@ -43,6 +45,14 @@ export class MangaRepositoriesRepository {
   async update(id: number, values: Partial<typeof mangaRepositories.$inferInsert>) {
     const [row] = await this.db.update(mangaRepositories).set(values).where(eq(mangaRepositories.id, id)).returning();
     return row;
+  }
+
+  async syncBucketHideFromRecents(bucketKey: string, hideFromRecents: boolean): Promise<void> {
+    if (!bucketKey) return;
+    await this.db
+      .update(libraries)
+      .set({ hideFromRecents })
+      .where(and(isNotNull(libraries.mangaOwnerId), eq(libraries.mangaBucketKey, bucketKey)));
   }
 
   async remove(id: number) {

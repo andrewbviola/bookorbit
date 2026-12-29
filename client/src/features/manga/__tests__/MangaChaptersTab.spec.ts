@@ -68,6 +68,30 @@ describe('Manga book chapters', () => {
           total: 75,
         })
       if (url.endsWith('/17/refresh') && init?.method === 'POST') return response(200, { ...manga, chapterCount: 77 })
+      if (url.endsWith('/17/download') && init?.method === 'POST')
+        return response(200, {
+          bookId: 17,
+          state: 'downloading',
+          cachedChapters: 10,
+          totalChapters: 75,
+          cachedPages: 200,
+          cachedBytes: 5_000_000,
+          currentChapterOrdinal: 10,
+          currentChapterName: 'Part 11',
+          lastError: null,
+        })
+      if (url.endsWith('/17/download') && init?.method === 'DELETE')
+        return response(200, {
+          bookId: 17,
+          state: 'idle',
+          cachedChapters: 10,
+          totalChapters: 75,
+          cachedPages: 200,
+          cachedBytes: 5_000_000,
+          currentChapterOrdinal: null,
+          currentChapterName: null,
+          lastError: null,
+        })
       if ((url.endsWith('/17') || url.endsWith('/17?scope=series')) && init?.method === 'DELETE') return response(204)
       if (url.endsWith('/libraries')) return response(200, [])
       throw new Error(`Unexpected request ${url}`)
@@ -142,5 +166,17 @@ describe('Manga book chapters', () => {
     await flushPromises()
     expect(router.currentRoute.value.name).toBe('manga')
     expect(mocks.api.mock.calls.filter(([url, init]) => url.endsWith('/17?scope=series') && init?.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('starts and stops background chapter downloads and shows cached progress', async () => {
+    const { wrapper } = await open()
+    await wrapper.get('[data-testid="manga-download-start"]').trigger('click')
+    await flushPromises()
+    expect(mocks.success).toHaveBeenCalledWith('Downloading chapters to the server in the background.')
+    expect(wrapper.get('[data-testid="manga-download-status"]').text()).toContain('Downloading Part 11 (10 of 75 chapters saved)')
+    await wrapper.get('[data-testid="manga-download-stop"]').trigger('click')
+    await flushPromises()
+    expect(mocks.success).toHaveBeenCalledWith('Chapter download stopped. Already saved pages stay on the server.')
+    expect(wrapper.get('[data-testid="manga-download-status"]').text()).toContain('10 of 75 chapters saved on server')
   })
 })

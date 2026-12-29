@@ -3,17 +3,36 @@ import { BadRequestException, ConflictException, Inject, Injectable, Logger, Not
 import type { ConfigType } from '@nestjs/config';
 import { decryptAesGcm, encryptAesGcm, parseAesGcmKey } from '../../common/secrets/aes-gcm-secret';
 import { FileLockService } from '../../common/services/file-lock.service';
+import type { RequestUser } from '../../common/types/request-user';
 import { ensureSafeUrl } from '../../common/utils/ssrf.utils';
 import { bookRequestConfig } from '../../config/config';
 import type { MangaRepositoryRow } from '../../db/schema';
 import type { CreateMangaRepositoryDto, MangaPageDto, UpdateMangaRepositoryDto } from './dto/manga.dto';
+import { canAccessAdminMangaRepositories } from './manga-access';
 import { mangaOperation } from './manga-operation';
 import { MAX_MANGA_REPOSITORIES, MangaRepositoriesRepository } from './manga-repositories.repository';
 import { SuwayomiClient, type SuwayomiTarget } from './suwayomi.client';
 
 function view(row: MangaRepositoryRow): MangaRepositoryAdmin {
-  const { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, sources } = row;
-  return { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, sources, hasAuthorization: !!row.authorizationEnc };
+  const { id, name, baseUrl, indexUrl, allowPrivateAddress, enabled, adminOnly, libraryName, hideFromRecents, sources } = row;
+  return {
+    id,
+    name,
+    baseUrl,
+    indexUrl,
+    allowPrivateAddress,
+    enabled,
+    adminOnly,
+    libraryName,
+    hideFromRecents,
+    sources,
+    hasAuthorization: !!row.authorizationEnc,
+  };
+}
+
+function normalizeLibraryName(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
 }
 
 function installedSources(extensions: MangaExtension[]): MangaSource[] {
@@ -55,8 +74,8 @@ export class MangaRepositoriesService {
     return (await this.repo.list()).map(view);
   }
 
-  listEnabled(): Promise<MangaRepositoryInfo[]> {
-    return this.repo.listEnabled();
+  listEnabled(user: RequestUser): Promise<MangaRepositoryInfo[]> {
+    return this.repo.listEnabled(canAccessAdminMangaRepositories(user));
   }
 
   async require(id: number): Promise<MangaRepositoryRow> {
@@ -65,10 +84,12 @@ export class MangaRepositoriesService {
     return row;
   }
 
-  async source(repositoryId: number, sourceId: string) {
+  async source(repositoryId: number, sourceId: string, user?: RequestUser) {
     const row = await this.require(repositoryId);
     const source = row.sources.find((s) => s.id === sourceId);
-    if (!row.enabled || !source) throw new NotFoundException('Manga source is unavailable');
+    if (!row.enabled || !source || (row.adminOnly && user && !canAccessAdminMangaRepositories(user))) {
+      throw new NotFoundException('Manga source is unavailable');
+    }
     return { row, source, target: this.target(row) };
   }
 
@@ -103,12 +124,16 @@ export class MangaRepositoriesService {
           if (baseUrl.length + indexUrl.length > 2400) throw new BadRequestException('Repository URLs are too long');
           if (await this.repo.findLocation(baseUrl, indexUrl)) throw new ConflictException('This manga repository is already connected');
           if ((await this.repo.list()).length >= MAX_MANGA_REPOSITORIES) throw new ConflictException('Manga repository limit reached');
+          const libraryName = normalizeLibraryName(dto.libraryName);
           const values = {
             name: dto.name,
             baseUrl,
             indexUrl,
             authorizationEnc: this.encrypt(dto.authorization),
             enabled: dto.enabled ?? true,
+            adminOnly: dto.adminOnly ?? false,
+            libraryName,
+            hideFromRecents: libraryName ? (dto.hideFromRecents ?? false) : false,
             allowPrivateAddress: dto.allowPrivateAddress ?? false,
             createdBy: userId,
           };
@@ -127,7 +152,16 @@ export class MangaRepositoriesService {
   async update(id: number, dto: UpdateMangaRepositoryDto): Promise<MangaRepositoryAdmin> {
     return this.mutate(id, 'update', async (row) => {
       if (Object.values(dto).every((value) => value === undefined)) throw new BadRequestException('Specify a repository setting to change');
-      const patch: Partial<MangaRepositoryRow> = { name: dto.name, enabled: dto.enabled, allowPrivateAddress: dto.allowPrivateAddress };
+      const nextLibraryName = dto.libraryName === undefined ? row.libraryName : normalizeLibraryName(dto.libraryName);
+      const nextHideFromRecents = nextLibraryName ? (dto.hideFromRecents ?? row.hideFromRecents) : false;
+      const patch: Partial<MangaRepositoryRow> = {
+        name: dto.name,
+        enabled: dto.enabled,
+        adminOnly: dto.adminOnly,
+        allowPrivateAddress: dto.allowPrivateAddress,
+        ...(dto.libraryName !== undefined ? { libraryName: nextLibraryName } : {}),
+        ...(dto.hideFromRecents !== undefined || dto.libraryName !== undefined ? { hideFromRecents: nextHideFromRecents } : {}),
+      };
       if (dto.authorization !== undefined) patch.authorizationEnc = this.encrypt(dto.authorization);
       if (dto.authorization !== undefined || dto.allowPrivateAddress !== undefined || (dto.enabled && !row.enabled)) {
         const target = this.target({
@@ -138,6 +172,9 @@ export class MangaRepositoriesService {
         const extensions = await this.client.extensions(target, row.indexUrl);
         patch.sources = installedSources(extensions);
         this.remember(id, extensions);
+      }
+      if (nextLibraryName && nextHideFromRecents !== row.hideFromRecents) {
+        await this.repo.syncBucketHideFromRecents(nextLibraryName.toLowerCase(), nextHideFromRecents);
       }
       return patch;
     });

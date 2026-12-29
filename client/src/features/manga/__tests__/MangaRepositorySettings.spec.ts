@@ -200,6 +200,22 @@ describe('Manga repository settings', () => {
       expect(dialog().exists()).toBe(false)
     })
 
+    it('lets admins hide a repository from non-admins and route it to a separate hidden library', async () => {
+      answer = (method, _url, change) => (method === 'PATCH' ? response(200, { ...repositories[0], ...change }) : undefined)
+      const wrapper = await open()
+      await press('Edit Main')
+      expect(body().get('#manga-repository-hide-recents').attributes('disabled')).toBeDefined()
+      await body().get('#manga-repository-admin-only').trigger('click')
+      await body().get('#manga-repository-library-name').setValue('18+ Manga')
+      expect(body().get('#manga-repository-hide-recents').attributes('disabled')).toBeUndefined()
+      await body().get('#manga-repository-hide-recents').trigger('click')
+      await press('Save')
+      expect(sent('PATCH')).toEqual([[`${ADMIN}/1`, { adminOnly: true, libraryName: '18+ Manga', hideFromRecents: true }]])
+      expect(wrapper.text()).toContain('Admins only')
+      expect(wrapper.text()).toContain('Library: 18+ Manga')
+      expect(wrapper.text()).toContain('Hidden from recents')
+    })
+
     it('closes without a request when nothing changed', async () => {
       await open()
       await press('Edit Main')

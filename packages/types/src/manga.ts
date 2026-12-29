@@ -28,6 +28,9 @@ export interface MangaRepositoryAdmin extends MangaRepositoryInfo {
   hasAuthorization: boolean;
   allowPrivateAddress: boolean;
   enabled: boolean;
+  adminOnly: boolean;
+  libraryName: string | null;
+  hideFromRecents: boolean;
 }
 
 export interface CreateMangaRepository {
@@ -37,6 +40,9 @@ export interface CreateMangaRepository {
   authorization?: string;
   allowPrivateAddress?: boolean;
   enabled?: boolean;
+  adminOnly?: boolean;
+  libraryName?: string | null;
+  hideFromRecents?: boolean;
 }
 
 export interface UpdateMangaRepository {
@@ -45,6 +51,10 @@ export interface UpdateMangaRepository {
   /** Omit to keep the saved header. Use an empty string to remove it. */
   authorization?: string;
   allowPrivateAddress?: boolean;
+  adminOnly?: boolean;
+  /** Omit to keep current setting. Use an empty string or null to use the main manga library. */
+  libraryName?: string | null;
+  hideFromRecents?: boolean;
 }
 
 export interface MangaExtensionPage {
@@ -59,6 +69,21 @@ export type MangaSplitMode = "single" | "volumes";
 export interface AddMangaTitleOptions {
   splitMode?: MangaSplitMode;
   chaptersPerVolume?: number;
+  download?: boolean;
+}
+
+export type MangaDownloadState = "idle" | "queued" | "downloading" | "completed" | "failed";
+
+export interface MangaDownloadStatus {
+  bookId: number;
+  state: MangaDownloadState;
+  cachedChapters: number;
+  totalChapters: number;
+  cachedPages: number;
+  cachedBytes: number;
+  currentChapterOrdinal: number | null;
+  currentChapterName: string | null;
+  lastError: string | null;
 }
 
 export interface MangaTitle {
@@ -102,6 +127,7 @@ export interface MangaBook {
   seriesId?: number | null;
   available: boolean;
   currentChapter?: Pick<MangaChapter, "id" | "ordinal">;
+  download?: MangaDownloadStatus;
   refreshedAt: string;
 }
 

@@ -60,6 +60,15 @@ export class DashboardService {
     return bookIds.map((id) => cardsById.get(id)).filter((card): card is BookCard => card != null);
   }
 
+  private async dashboardLibraryIds(user: RequestUser): Promise<number[]> {
+    const accessible = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    if (accessible.length === 0 || !this.libraryService.findHideFromRecentsIds) return accessible;
+    const hidden = await this.libraryService.findHideFromRecentsIds(accessible);
+    if (hidden.length === 0) return accessible;
+    const hiddenSet = new Set(hidden);
+    return accessible.filter((id) => !hiddenSet.has(id));
+  }
+
   async getScrollers(dto: DashboardScrollerBatchDto, user: RequestUser): Promise<DashboardScrollerBatchResponse> {
     const startedAt = Date.now();
     const requestIds = new Set(dto.items.map((item) => item.id));
@@ -69,7 +78,7 @@ export class DashboardService {
       `[dashboard.scroller_batch] [start] userId=${user.id} shelfCount=${dto.items.length} concurrency=${SCROLLER_QUERY_CONCURRENCY} - scroller batch started`,
     );
 
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = await this.dashboardLibraryIds(user);
     const selections = await mapWithConcurrency(dto.items, SCROLLER_QUERY_CONCURRENCY, async (item) => {
       const selectionStartedAt = Date.now();
       try {
@@ -163,21 +172,21 @@ export class DashboardService {
 
     if (type === ScrollerType.SMART_SCOPE) {
       const resolvedSmartScopeId = this.assertSmartScopeId(smartScopeId);
-      const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+      const accessibleLibraryIds = await this.dashboardLibraryIds(user);
       const result = await this.smartScopeService.executeSmartScope(resolvedSmartScopeId, user, 0, clampedLimit, undefined, accessibleLibraryIds);
       return { books: result.items, total: result.total };
     }
 
     if (type === ScrollerType.COLLECTION) {
       const resolvedCollectionId = this.assertCollectionId(collectionId);
-      const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+      const accessibleLibraryIds = await this.dashboardLibraryIds(user);
       const result = await this.collectionService.findShelfBooks(resolvedCollectionId, user, clampedLimit, accessibleLibraryIds);
       return { books: result.items, total: result.total };
     }
 
     // Resolved once and handed to both halves. The selection and the count have to agree about
     // which libraries are in play, and asking twice invites them to disagree.
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = await this.dashboardLibraryIds(user);
     const bookIds = await this.findScrollerBookIdsForLibraries(type, user, clampedLimit, accessibleLibraryIds);
     const [books, total] = await Promise.all([this.loadCardsByIds(bookIds, user.id), this.countScroller(type, user, accessibleLibraryIds)]);
 
@@ -219,7 +228,7 @@ export class DashboardService {
   // Book-id selection without web card assembly lets other clients shape the
   // same rows. Smart scopes and collections stay separate because they have their own access path.
   async getScrollerBookIds(type: LibraryScrollerType, user: RequestUser, limit: number, options: ScrollerSelectionOptions = {}): Promise<number[]> {
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = await this.dashboardLibraryIds(user);
     return this.findScrollerBookIdsForLibraries(
       type,
       user,
@@ -236,7 +245,7 @@ export class DashboardService {
     options: ScrollerSelectionOptions = {},
   ): Promise<number[]> {
     const resolvedSmartScopeId = this.assertSmartScopeId(smartScopeId);
-    const accessibleLibraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    const accessibleLibraryIds = await this.dashboardLibraryIds(user);
     return this.smartScopeService.executeSmartScopeBookIds(
       resolvedSmartScopeId,
       user,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, KeyRound, Library, Loader2, Network, Pencil, Puzzle, RefreshCw } from '@lucide/vue'
+import { ChevronDown, EyeOff, Folder, KeyRound, Library, Loader2, Lock, Network, Pencil, Puzzle, RefreshCw } from '@lucide/vue'
 import type { MangaRepositoryAdmin } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
@@ -62,9 +62,24 @@ function toggle(enabled: boolean) {
           <dd class="font-mono break-all">{{ repository.indexUrl }}</dd>
         </dl>
         <ul
-          v-if="repository.hasAuthorization || repository.allowPrivateAddress"
+          v-if="
+            repository.hasAuthorization ||
+            repository.allowPrivateAddress ||
+            repository.adminOnly ||
+            repository.libraryName ||
+            repository.hideFromRecents
+          "
           class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
         >
+          <li v-if="repository.adminOnly" class="flex items-center gap-1.5">
+            <Lock class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.row.adminOnly') }}
+          </li>
+          <li v-if="repository.libraryName" class="flex items-center gap-1.5">
+            <Folder class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.row.separateLibrary', { name: repository.libraryName }) }}
+          </li>
+          <li v-if="repository.hideFromRecents" class="flex items-center gap-1.5">
+            <EyeOff class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.row.hiddenFromRecents') }}
+          </li>
           <li v-if="repository.hasAuthorization" class="flex items-center gap-1.5">
             <KeyRound class="size-3.5" aria-hidden="true" />{{ t('mangaRepositories.row.headerSaved') }}
           </li>

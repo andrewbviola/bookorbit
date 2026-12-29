@@ -38,6 +38,7 @@ const bookId = computed(() => title.value?.bookId ?? null)
 const seriesId = computed(() => title.value?.seriesId ?? null)
 const splitMode = ref<MangaSplitMode>('single')
 const chaptersPerVolume = ref(10)
+const downloadToServer = ref(true)
 const clampedChaptersPerVolume = computed(() => Math.min(200, Math.max(1, Math.trunc(Number(chaptersPerVolume.value) || 10))))
 const facts = computed(() => [
   ...(props.detail ? [{ key: 'chapters', label: t('mangaCatalog.detail.chapters'), value: formatNumber(props.detail.chapterCount) }] : []),
@@ -60,6 +61,7 @@ watch(
     if (isOpen) {
       splitMode.value = 'single'
       chaptersPerVolume.value = 10
+      downloadToServer.value = true
     }
   },
 )
@@ -76,6 +78,9 @@ function handleChaptersPerVolumeInput(event: Event) {
   const parsed = Number((event.target as HTMLInputElement).value)
   if (Number.isFinite(parsed)) chaptersPerVolume.value = parsed
 }
+function handleDownloadChange(event: Event) {
+  downloadToServer.value = (event.target as HTMLInputElement).checked
+}
 
 /** Adding swaps the button for a link, and the keyboard should land on it rather than on nothing. */
 watch(bookId, async (id, before) => {
@@ -91,7 +96,9 @@ function handleOpen(open: boolean) {
 function add() {
   if (props.adding) return
   const options: AddMangaTitleOptions =
-    splitMode.value === 'volumes' ? { splitMode: 'volumes', chaptersPerVolume: clampedChaptersPerVolume.value } : { splitMode: 'single' }
+    splitMode.value === 'volumes'
+      ? { splitMode: 'volumes', chaptersPerVolume: clampedChaptersPerVolume.value, download: downloadToServer.value }
+      : { splitMode: 'single', download: downloadToServer.value }
   emit('add', options)
 }
 function retry() {
@@ -232,6 +239,19 @@ function handleClosed(event: Event) {
                       {{ t('mangaCatalog.detail.chaptersPerVolumeHint', { count: clampedChaptersPerVolume }) }}
                     </p>
                   </div>
+                  <label class="flex cursor-pointer items-start gap-2.5 pt-1 text-xs">
+                    <input
+                      type="checkbox"
+                      :checked="downloadToServer"
+                      data-testid="manga-download-toggle"
+                      class="mt-0.5 size-4 rounded border border-input accent-primary"
+                      @change="handleDownloadChange"
+                    />
+                    <span class="flex flex-col gap-0.5">
+                      <span class="font-medium text-foreground">{{ t('mangaCatalog.detail.downloadToServer') }}</span>
+                      <span class="text-[11px] leading-snug text-muted-foreground">{{ t('mangaCatalog.detail.downloadToServerHint') }}</span>
+                    </span>
+                  </label>
                 </fieldset>
                 <Button
                   class="h-11 w-full text-[15px] aria-disabled:opacity-60"

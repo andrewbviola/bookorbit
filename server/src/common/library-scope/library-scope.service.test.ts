@@ -15,7 +15,8 @@ function makeService() {
     findAllIds: vi.fn((_userId: number, _editable?: boolean, ids?: readonly number[]) =>
       Promise.resolve(ALL_LIBRARIES.filter((id) => !ids || ids.includes(id))),
     ),
-    findPersonalId: vi.fn().mockResolvedValue(null),
+    findPersonalIds: vi.fn().mockResolvedValue([]),
+    findHideFromRecentsIds: vi.fn().mockResolvedValue([]),
     findPersonalOwner: vi.fn().mockResolvedValue(null),
     findGrantedLevels: vi.fn((_userId: number, levels?: readonly AccessLevel[]) =>
       Promise.resolve(GRANTS.filter((grant) => !levels || levels.includes(grant.accessLevel))),
@@ -52,6 +53,16 @@ describe('LibraryScopeService', () => {
     expect(await service.levelFor({ ...superuser, credential: key({ ownerIsSuperuser: true }) }, 3)).toBeNull();
     expect(await service.levelFor({ ...superuser, id: 7 }, 3)).toBe('viewer');
     await expect(service.assertShared(3)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('treats multiple personal manga libraries of a superuser as viewer-only', async () => {
+    const { service, repo } = makeService();
+    repo.findPersonalIds.mockResolvedValue([2, 3]);
+    expect(await service.visibleLevels(superuser)).toEqual([
+      { id: 1, accessLevel: 'owner' },
+      { id: 2, accessLevel: 'viewer' },
+      { id: 3, accessLevel: 'viewer' },
+    ]);
   });
 
   it('limits a regular user to their grants', async () => {

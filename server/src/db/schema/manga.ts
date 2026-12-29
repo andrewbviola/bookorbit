@@ -30,6 +30,9 @@ export const mangaRepositories = pgTable(
     authorizationEnc: text('authorization_enc'),
     allowPrivateAddress: boolean('allow_private_address').notNull().default(false),
     enabled: boolean('enabled').notNull().default(true),
+    adminOnly: boolean('admin_only').notNull().default(false),
+    libraryName: varchar('library_name', { length: 100 }),
+    hideFromRecents: boolean('hide_from_recents').notNull().default(false),
     sources: jsonb('sources').$type<MangaSource[]>().notNull().default([]),
     createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true })

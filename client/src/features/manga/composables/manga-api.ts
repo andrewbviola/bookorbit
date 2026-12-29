@@ -4,6 +4,7 @@ import type {
   MangaBook,
   MangaBrowseMode,
   MangaBrowsePage,
+  MangaDownloadStatus,
   MangaExtensionPage,
   MangaRefreshResult,
   MangaRepositoryAdmin,
@@ -99,4 +100,16 @@ export function refreshMangaBook(bookId: number): Promise<MangaRefreshResult> {
 export function removeMangaBook(bookId: number, scope?: 'book' | 'series'): Promise<void> {
   const suffix = scope === 'series' ? '?scope=series' : ''
   return apiSend(`${BASE}/books/${bookId}${suffix}`, { method: 'DELETE' }, 'mangaBook.removeFailed')
+}
+
+export function fetchMangaDownload(bookId: number): Promise<MangaDownloadStatus> {
+  return apiJson(`${BASE}/books/${bookId}/download`, undefined, 'mangaBook.downloadFailed')
+}
+
+export function startMangaDownload(bookId: number): Promise<MangaDownloadStatus> {
+  return apiJson(`${BASE}/books/${bookId}/download`, { method: 'POST' }, 'mangaBook.downloadFailed')
+}
+
+export function cancelMangaDownload(bookId: number): Promise<MangaDownloadStatus> {
+  return apiJson(`${BASE}/books/${bookId}/download`, { method: 'DELETE' }, 'mangaBook.downloadCancelFailed')
 }

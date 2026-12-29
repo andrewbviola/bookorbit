@@ -25,6 +25,7 @@ import {
 } from '../../db/schema';
 import { MetadataService } from '../metadata/metadata.service';
 import type { MangaSourceParamsDto, MangaTitleParamsDto } from './dto/manga.dto';
+import { canAccessAdminMangaRepositories } from './manga-access';
 import { MangaStorage } from './manga-storage';
 import { groupChaptersIntoVolumes, normalizeChaptersPerVolume, planVolumeAdditions } from './manga-volumes';
 import type { SuwayomiChapter, SuwayomiDetails } from './suwayomi.client';
@@ -139,12 +140,19 @@ export class MangaLibraryRepository {
         .limit(1);
       if (existing) return { bookId: existing.bookId, createdBookIds: [] };
       const [active] = await tx
-        .select({ id: mangaRepositories.id })
+        .select({
+          id: mangaRepositories.id,
+          adminOnly: mangaRepositories.adminOnly,
+          libraryName: mangaRepositories.libraryName,
+          hideFromRecents: mangaRepositories.hideFromRecents,
+        })
         .from(mangaRepositories)
         .where(and(eq(mangaRepositories.id, params.repositoryId), eq(mangaRepositories.enabled, true)))
         .for('share');
-      if (!active) throw new ConflictException('The repository has been disconnected');
-      const folder = await this.libraryFolder(tx, user);
+      if (!active || (active.adminOnly && !canAccessAdminMangaRepositories(user))) {
+        throw new ConflictException('The repository has been disconnected');
+      }
+      const folder = await this.libraryFolder(tx, user, active.libraryName, active.hideFromRecents);
 
       if (splitMode === 'volumes') {
         const series = await this.ensureBookSeries(tx, title.title);
@@ -304,15 +312,28 @@ export class MangaLibraryRepository {
     return raced;
   }
 
-  private async libraryFolder(tx: Transaction, user: RequestUser) {
+  private async libraryFolder(tx: Transaction, user: RequestUser, customLibraryName?: string | null, hideFromRecents = false) {
+    const trimmedName = customLibraryName?.trim() || null;
+    const bucketKey = trimmedName ? trimmedName.toLowerCase() : '';
+    const effectiveHideFromRecents = bucketKey ? hideFromRecents : false;
     const [folder] = await tx
-      .select({ id: libraryFolders.id, libraryId: libraryFolders.libraryId, path: libraryFolders.path })
+      .select({
+        id: libraryFolders.id,
+        libraryId: libraryFolders.libraryId,
+        path: libraryFolders.path,
+        hideFromRecents: libraries.hideFromRecents,
+      })
       .from(libraryFolders)
       .innerJoin(libraries, eq(libraries.id, libraryFolders.libraryId))
-      .where(eq(libraries.mangaOwnerId, user.id))
+      .where(and(eq(libraries.mangaOwnerId, user.id), eq(libraries.mangaBucketKey, bucketKey)))
       .limit(1);
-    if (folder) return folder;
-    const name = `My manga (@${user.username.slice(0, 200)})`;
+    if (folder) {
+      if (bucketKey && folder.hideFromRecents !== effectiveHideFromRecents) {
+        await tx.update(libraries).set({ hideFromRecents: effectiveHideFromRecents }).where(eq(libraries.id, folder.libraryId));
+      }
+      return { id: folder.id, libraryId: folder.libraryId, path: folder.path };
+    }
+    const name = trimmedName ? `${trimmedName.slice(0, 100)} (@${user.username.slice(0, 120)})` : `My manga (@${user.username.slice(0, 200)})`;
     for (const label of [name, `${name} ${randomUUID().slice(0, 8)}`]) {
       const [library] = await tx
         .insert(libraries)
@@ -320,6 +341,8 @@ export class MangaLibraryRepository {
           name: label,
           icon: 'BookOpen',
           mangaOwnerId: user.id,
+          mangaBucketKey: bucketKey,
+          hideFromRecents: effectiveHideFromRecents,
           readOnly: true,
           watch: false,
           scanMode: 'manual',
@@ -332,7 +355,7 @@ export class MangaLibraryRepository {
       if (library) {
         const [created] = await tx
           .insert(libraryFolders)
-          .values({ libraryId: library.id, path: this.storage.library(user.id) })
+          .values({ libraryId: library.id, path: this.storage.bucketLibrary(user.id, bucketKey) })
           .returning();
         return created;
       }

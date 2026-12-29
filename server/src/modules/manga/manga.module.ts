@@ -10,6 +10,7 @@ import { MangaCacheRepository } from './manga-cache.repository';
 import { MangaCacheService } from './manga-cache.service';
 import { MangaCatalogService } from './manga-catalog.service';
 import { MangaChaptersRepository } from './manga-chapters.repository';
+import { MangaDownloadService } from './manga-download.service';
 import { MangaLibraryRepository } from './manga-library.repository';
 import { MangaLibraryService } from './manga-library.service';
 import { MangaReaderService } from './manga-reader.service';
@@ -28,6 +29,7 @@ import { SuwayomiClient } from './suwayomi.client';
     MangaCacheService,
     MangaCatalogService,
     MangaChaptersRepository,
+    MangaDownloadService,
     MangaLibraryRepository,
     MangaLibraryService,
     MangaReaderService,
@@ -36,6 +38,6 @@ import { SuwayomiClient } from './suwayomi.client';
     MangaStorage,
     SuwayomiClient,
   ],
-  exports: [MangaArchiveService, MangaLibraryService, MangaReaderService],
+  exports: [MangaArchiveService, MangaDownloadService, MangaLibraryService, MangaReaderService],
 })
 export class MangaModule {}

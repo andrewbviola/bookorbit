@@ -103,6 +103,7 @@ describe('LibraryService', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    scopeRepo.findPersonalOwner.mockResolvedValue(null);
     config.get.mockReturnValue('/books');
     readingEvents = new ReadingAttemptEventsService();
     libraryGate = new LibraryOperationGate();

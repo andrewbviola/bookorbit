@@ -88,7 +88,14 @@ export abstract class DashboardWidgetSource implements OnModuleInit, OnModuleDes
   }
 
   protected async getLibraryIds(user: RequestUser, place?: LibraryVisibilityPlace): Promise<number[]> {
-    const libraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    let libraryIds = resolveDashboardLibraryIds(await this.libraryService.findAccessibleLibraryIds(user), user);
+    if (libraryIds.length > 0 && this.libraryService.findHideFromRecentsIds) {
+      const hidden = await this.libraryService.findHideFromRecentsIds(libraryIds);
+      if (hidden.length > 0) {
+        const hiddenSet = new Set(hidden);
+        libraryIds = libraryIds.filter((id) => !hiddenSet.has(id));
+      }
+    }
     return place ? withoutHiddenLibraries(libraryIds, user, place) : libraryIds;
   }
 

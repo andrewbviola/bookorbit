@@ -1,6 +1,7 @@
 import type { CreateMangaRepository, MangaRepositoryAdmin, UpdateMangaRepository } from '@bookorbit/types'
 
 export const MANGA_REPOSITORY_NAME_MAX = 100
+export const MANGA_REPOSITORY_LIBRARY_NAME_MAX = 100
 export const MANGA_REPOSITORY_URL_MAX = 2048
 export const MANGA_REPOSITORY_AUTHORIZATION_MAX = 2048
 
@@ -13,13 +14,27 @@ export interface RepositoryDraft {
   removeAuthorization: boolean
   allowPrivateAddress: boolean
   enabled: boolean
+  adminOnly: boolean
+  libraryName: string
+  hideFromRecents: boolean
 }
 
 export type RepositoryField = 'name' | 'baseUrl' | 'indexUrl' | 'authorization'
 export type RepositoryFieldError = 'nameRequired' | 'urlRequired' | 'urlInvalid' | 'urlParts' | 'indexHttps' | 'headerCharacters'
 
 export function emptyRepositoryDraft(): RepositoryDraft {
-  return { name: '', baseUrl: '', indexUrl: '', authorization: '', removeAuthorization: false, allowPrivateAddress: false, enabled: true }
+  return {
+    name: '',
+    baseUrl: '',
+    indexUrl: '',
+    authorization: '',
+    removeAuthorization: false,
+    allowPrivateAddress: false,
+    enabled: true,
+    adminOnly: false,
+    libraryName: '',
+    hideFromRecents: false,
+  }
 }
 
 export function repositoryDraft(repository: MangaRepositoryAdmin): RepositoryDraft {
@@ -31,6 +46,9 @@ export function repositoryDraft(repository: MangaRepositoryAdmin): RepositoryDra
     removeAuthorization: false,
     allowPrivateAddress: repository.allowPrivateAddress,
     enabled: repository.enabled,
+    adminOnly: repository.adminOnly ?? false,
+    libraryName: repository.libraryName ?? '',
+    hideFromRecents: repository.hideFromRecents ?? false,
   }
 }
 
@@ -80,12 +98,15 @@ export function looksPrivate(value: string): boolean {
 
 export function createPayload(draft: RepositoryDraft): CreateMangaRepository {
   const authorization = draft.authorization.trim()
+  const libraryName = draft.libraryName.trim()
   return {
     name: draft.name.trim(),
     baseUrl: draft.baseUrl.trim(),
     indexUrl: draft.indexUrl.trim(),
     allowPrivateAddress: draft.allowPrivateAddress,
     enabled: draft.enabled,
+    ...(draft.adminOnly ? { adminOnly: true } : {}),
+    ...(libraryName ? { libraryName, ...(draft.hideFromRecents ? { hideFromRecents: true } : {}) } : {}),
     ...(authorization ? { authorization } : {}),
   }
 }
@@ -94,9 +115,14 @@ export function createPayload(draft: RepositoryDraft): CreateMangaRepository {
 export function updatePayload(draft: RepositoryDraft, repository: MangaRepositoryAdmin): UpdateMangaRepository {
   const name = draft.name.trim()
   const authorization = draft.authorization.trim()
+  const libraryName = draft.libraryName.trim() || null
+  const hideFromRecents = libraryName ? draft.hideFromRecents : false
   return {
     ...(name !== repository.name ? { name } : {}),
     ...(draft.enabled !== repository.enabled ? { enabled: draft.enabled } : {}),
+    ...(draft.adminOnly !== (repository.adminOnly ?? false) ? { adminOnly: draft.adminOnly } : {}),
+    ...(libraryName !== (repository.libraryName ?? null) ? { libraryName } : {}),
+    ...(hideFromRecents !== (repository.hideFromRecents ?? false) ? { hideFromRecents } : {}),
     ...(draft.allowPrivateAddress !== repository.allowPrivateAddress ? { allowPrivateAddress: draft.allowPrivateAddress } : {}),
     ...(authorization ? { authorization } : draft.removeAuthorization ? { authorization: '' } : {}),
   }

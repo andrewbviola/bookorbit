@@ -123,6 +123,10 @@ export class LibraryService {
     return this.libraryScope.visibleIds(user);
   }
 
+  async findHideFromRecentsIds(libraryIds: readonly number[]): Promise<number[]> {
+    return this.libraryScope.findHideFromRecentsIds(libraryIds);
+  }
+
   async findEditableLibraryIds(user: RequestUser): Promise<number[]> {
     return this.libraryScope.editableIds(user);
   }

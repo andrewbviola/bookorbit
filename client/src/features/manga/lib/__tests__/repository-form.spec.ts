@@ -11,6 +11,9 @@ const repository: MangaRepositoryAdmin = {
   hasAuthorization: true,
   allowPrivateAddress: true,
   enabled: true,
+  adminOnly: false,
+  libraryName: null,
+  hideFromRecents: false,
   sources: [],
 }
 const draft = (change = {}) => ({ ...emptyRepositoryDraft(), name: 'Main', baseUrl: repository.baseUrl, indexUrl: repository.indexUrl, ...change })

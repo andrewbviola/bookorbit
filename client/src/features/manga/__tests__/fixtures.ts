@@ -16,6 +16,9 @@ export function mangaRepositoryAdmin(overrides: Partial<MangaRepositoryAdmin> = 
     hasAuthorization: false,
     allowPrivateAddress: true,
     enabled: true,
+    adminOnly: false,
+    libraryName: null,
+    hideFromRecents: false,
     ...overrides,
   }
 }
